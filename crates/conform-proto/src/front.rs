@@ -8,10 +8,10 @@ mod places;
 
 pub use migration::check_migration;
 
-use crate::diag::{Diagnostic, Span};
+use crate::diag::{net_is_whole, Diagnostic, Span};
 use crate::ir::*;
 use crate::Descriptors;
-use crate::{has_errors, is_integer, Analysis};
+use crate::{is_integer, Analysis};
 use checked::{Checked, Report, Scope, Site, Tr};
 use prost_reflect::{
     DescriptorPool, DynamicMessage, FieldDescriptor, Kind, MessageDescriptor, MethodDescriptor,
@@ -175,7 +175,7 @@ pub fn analyze(descriptor_set: &[u8], cel_json: &[u8]) -> Analysis {
         );
     }
     let mut ir = cx.model();
-    if let Some(ir) = ir.as_mut().filter(|_| !has_errors(&cx.d)) {
+    if let Some(ir) = ir.as_mut().filter(|_| net_is_whole(&cx.d)) {
         keep_used(ir, &mut cx.d);
         initialized(ir, &mut cx.d);
         created_at_an_end(ir, &mut cx.d);
@@ -184,7 +184,7 @@ pub fn analyze(descriptor_set: &[u8], cel_json: &[u8]) -> Analysis {
     let mut d = cx.d;
     d.sort_by_key(|x| (x.span.file, x.span.line, x.span.col, x.severity));
     Analysis {
-        ir: ir.filter(|_| !has_errors(&d)),
+        ir: ir.filter(|_| net_is_whole(&d)),
         diagnostics: d,
         files: ds.pool().files().map(|f| f.name().to_string()).collect(),
     }
@@ -451,14 +451,11 @@ fn initialized(ir: &Ir, d: &mut Vec<Diagnostic>) {
 /// A move whose `from` was forgotten makes a new object, and nothing else would tell.
 fn created_at_an_end(ir: &Ir, d: &mut Vec<Diagnostic>) {
     for a in &ir.actions {
-        for r in a.arc_variables.iter().filter(|r| r.created) {
+        for r in &a.arc_variables {
             let ty = &ir.types[r.ty];
-            let Some(end) = r.output.filter(|s| ty.terminal.contains(s)) else {
+            let Some(end) = r.output.filter(|_| r.created_at_an_end(ty)) else {
                 continue;
             };
-            if ty.terminal.len() == ty.states.len() {
-                continue;
-            }
             d.push(
                 Diagnostic::error(
                     "created_at_an_end",
@@ -1523,7 +1520,7 @@ impl<'a> Cx<'a> {
                 };
                 let ty = &ir.types[r.ty];
                 for &from in &r.inputs {
-                    if from == to || !ty.terminal.contains(&from) {
+                    if !r.leaves_terminal(ty, from) {
                         continue;
                     }
                     let (from, to) = (&ty.states[from].name, &ty.states[to].name);

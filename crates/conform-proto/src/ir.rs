@@ -357,6 +357,18 @@ impl ArcVariableIr {
     pub fn preserves(&self) -> bool {
         !self.created && self.output.is_none() && !self.inputs.is_empty()
     }
+
+    /// True if the arc takes an object of type `ty` out of the terminal state `from`.
+    pub fn leaves_terminal(&self, ty: &TypeIr, from: usize) -> bool {
+        ty.terminal.contains(&from) && self.output.is_some_and(|to| to != from)
+    }
+
+    /// True if the arc makes an object of type `ty` in a terminal state, though the type has others.
+    pub fn created_at_an_end(&self, ty: &TypeIr) -> bool {
+        self.created
+            && self.output.is_some_and(|to| ty.terminal.contains(&to))
+            && ty.terminal.len() != ty.states.len()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -51,11 +51,11 @@ pub fn run_draw(args: &DrawArgs) -> Result<(), CliError> {
         .and_then(|s| s.to_str())
         .filter(|s| ["svg", "png", "dot"].contains(s))
         .ok_or_else(|| CliError::Usage("output must end in .svg, .png or .dot".into()))?;
-    let model = project::compile(&args.model, &args.include)?;
-    for warning in &model.warnings {
-        eprintln!("warning: {warning}");
+    let (net, said) = project::net(&args.model, &args.include)?;
+    for line in &said {
+        eprintln!("{line}");
     }
-    let dot = conform_proto::dot::to_dot(&model.model.ir);
+    let dot = conform_proto::dot::to_dot(&net);
     let (temp, mut output) = temporary(&file)?;
     if format == "dot" {
         output

@@ -1,7 +1,7 @@
 //! A model's files: compiling a `.proto`, reading a `.conform` folder and writing one.
 
 use crate::error::CliError;
-use conform_proto::Diagnostic;
+use conform_proto::{ir::Ir, Analysis, Diagnostic};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -22,29 +22,59 @@ pub struct Compiled {
     pub warnings: Vec<String>,
 }
 
+/// The descriptor set and the checked CEL of a model.
+fn files(
+    source: &Path,
+    include: &[PathBuf],
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<u8>, Vec<u8>), CliError> {
+    if source.is_dir() {
+        return Ok((read(&source.join(MODEL))?, read(&source.join(CEL))?));
+    }
+    let set = protoc(source, include, warnings)?;
+    let cel = celcheck(&set, None)?;
+    Ok((set, cel))
+}
+
+fn refused(source: &Path, a: &Analysis) -> CliError {
+    let mut errors = messages(&a.diagnostics, &a.files);
+    if source.is_dir() {
+        errors.truncate(1);
+        errors.insert(
+            0,
+            format!(
+                "{} holds no model that this version of Conform can read",
+                source.display()
+            ),
+        );
+    }
+    CliError::Model(errors)
+}
+
+/// The net of a model, and what the checks say about it. A model with errors is refused only if they leave something out
+/// of the net.
+pub fn net(source: &Path, include: &[PathBuf]) -> Result<(Ir, Vec<String>), CliError> {
+    let mut said = vec![];
+    let (descriptor_set, cel) = files(source, include, &mut said)?;
+    for line in &mut said {
+        line.insert_str(0, "warning: ");
+    }
+    let (ir, diagnostics, names) = match conform_proto::front::compile(&descriptor_set, &cel) {
+        Ok(m) => (m.ir, m.diagnostics, m.files),
+        Err(mut a) => match a.ir.take() {
+            Some(ir) => (ir, a.diagnostics, a.files),
+            None => return Err(refused(source, &a)),
+        },
+    };
+    said.extend(messages(&diagnostics, &names));
+    Ok((ir, said))
+}
+
 pub fn compile(source: &Path, include: &[PathBuf]) -> Result<Compiled, CliError> {
     let mut warnings = vec![];
-    let (descriptor_set, cel) = if source.is_dir() {
-        (read(&source.join(MODEL))?, read(&source.join(CEL))?)
-    } else {
-        let set = protoc(source, include, &mut warnings)?;
-        let cel = celcheck(&set, None)?;
-        (set, cel)
-    };
-    let model = conform_proto::front::compile(&descriptor_set, &cel).map_err(|a| {
-        let mut errors = messages(&a.diagnostics, &a.files);
-        if source.is_dir() {
-            errors.truncate(1);
-            errors.insert(
-                0,
-                format!(
-                    "{} holds no model that this version of Conform can read",
-                    source.display()
-                ),
-            );
-        }
-        CliError::Model(errors)
-    })?;
+    let (descriptor_set, cel) = files(source, include, &mut warnings)?;
+    let model =
+        conform_proto::front::compile(&descriptor_set, &cel).map_err(|a| refused(source, &a))?;
     warnings.extend(messages(&model.diagnostics, &model.files));
     Ok(Compiled {
         hash: conform_proto::model_hash(&descriptor_set, &cel),

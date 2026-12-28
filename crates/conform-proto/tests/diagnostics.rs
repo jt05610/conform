@@ -111,10 +111,7 @@ fn located(code: &str, src: &str, needle: &str) {
         position(src, needle),
         "{code} location"
     );
-    assert!(
-        a.has_errors() && a.ir.is_none(),
-        "{code} must fail analysis"
-    );
+    assert!(a.has_errors(), "{code} must fail analysis");
     assert!(
         hit.hint.is_some(),
         "{code}: diagnostics must carry an actionable hint"
