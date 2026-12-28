@@ -258,7 +258,7 @@ python3 state_machine.py net.dot
 ```
 
 ```text
-net: 40 places, 19 steps
+net: 38 places, 19 steps
 state machine for 1 of each type: 102 states, 224 arrows
 state machine for 2 of each type: 3,182 states, 11,620 arrows
 state machine for 3 of each type: 51,503 states, 245,862 arrows
@@ -268,7 +268,7 @@ The net stays the same when there are more objects: only the number of tokens ch
 
 ![The whole pizzeria as one state machine, for two of each type](state_machine.png)
 
-The counts leave out links, values, and deadlines, and do not tell objects of one type apart. A small state machine for each object is also possible, but then nothing says that `Bake` moves the pizza and the oven together. `conform prove` does not build this state machine. It proves the rules for any number of objects.
+The counts leave out values and deadlines, and do not tell objects of one type apart. A small state machine for each object is also possible, but then nothing says that `Bake` moves the pizza and the oven together. `conform prove` does not build this state machine. It proves the rules for any number of objects.
 
 Prove it:
 

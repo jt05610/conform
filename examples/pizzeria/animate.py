@@ -14,6 +14,7 @@ INK = {
     'pizza': '#a13232',
     'bag': '#23733c',
     'message': '#222222',
+    'together': '#222222',
 }
 TOKENS = {
     'bag': 'bag',
@@ -26,6 +27,7 @@ TOKENS = {
     'ticket': 'ticket',
     'pizza': 'pizza',
     'oven': 'oven',
+    'pizza, oven': 'together',
     'PizzaBaked': 'message',
     'meal': 'meal',
 }
@@ -42,8 +44,8 @@ RUN = [
     ('AddSauce(sauce, pizza)', '', 'a6', {'sauce': ('p4_0', 'p4_1'), 'pizza': ('p7_0', 'p7_1')}),
     ('AddCheese(cheese, pizza)', '', 'a7', {'cheese': ('p5_0', 'p5_1'), 'pizza': ('p7_1', 'p7_2')}),
     ('TurnOn(oven)', '', 'a8', {'oven': ('n6', 'p6_0')}),
-    ('Bake(pizza, oven)', '', 'a9', {'pizza': ('p7_2', 'p7_3'), 'oven': ('p6_0', 'p6_1')}),
-    ('TakeOut(pizza, oven)', '', 'a10', {'pizza': ('p7_3', 'p7_4'), 'oven': ('p6_1', 'p6_0'), 'PizzaBaked': (None, 'm2')}),
+    ('Bake(pizza, oven)', '', 'a9', {'pizza': ('p7_2', None), 'oven': ('p6_0', None), 'pizza, oven': (None, 'v0')}),
+    ('TakeOut(pizza, oven)', '', 'a10', {'pizza, oven': ('v0', None), 'pizza': (None, 'p7_3'), 'oven': (None, 'p6_0'), 'PizzaBaked': (None, 'm2')}),
     ('Plate', '', 'a1', {'PizzaBaked': ('m2', None), 'meal': (None, 'p1_0')}),
     ('Eat(ann, meal)', '', 'a2', {'ann': ('p0_0', 'p0_1'), 'meal': ('p1_0', 'p1_1')}),
 ]

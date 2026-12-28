@@ -117,6 +117,10 @@ fn check(ir: &Ir) {
     let mut colors = Vec::new();
     for (t, ty) in ir.types.iter().enumerate() {
         for (s, state) in ty.states.iter().enumerate() {
+            if state.place.is_some() {
+                assert!(!nodes.contains_key(&format!("p{t}_{s}")), "{dot}");
+                continue;
+            }
             let (a, c) = &nodes[&format!("p{t}_{s}")];
             assert_eq!(*c, owner_type(t));
             let end = ty.terminal.contains(&s);
@@ -146,6 +150,16 @@ fn check(ir: &Ir) {
             assert_eq!(attr(a, "color"), colors[t]);
             expected_nodes += 1;
         }
+    }
+    for (i, place) in ir.places.iter().enumerate() {
+        let (a, c) = &nodes[&format!("v{i}")];
+        let owner = expected_clusters.iter().find(|(_, p)| **p == place.package);
+        assert_eq!(c.as_ref(), owner.map(|(cluster, _)| cluster));
+        assert_eq!(attr(a, "shape"), "circle");
+        let types: Vec<_> = place.types.iter().map(|&t| &*ir.types[t].name).collect();
+        let label = format!("{}\\n{}", place.name, types.join(" and "));
+        assert_eq!(attr(a, "label"), label);
+        expected_nodes += 1;
     }
     for (i, action) in ir.actions.iter().enumerate() {
         let (a, c) = &nodes[&format!("a{i}")];
@@ -200,7 +214,8 @@ fn check(ir: &Ir) {
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            for s in &arc.inputs {
+            let alone = |s: &&usize| ir.types[arc.ty].states[**s].place.is_none();
+            for s in arc.inputs.iter().filter(alone) {
                 expected.push((
                     format!("p{}_{}", arc.ty, s),
                     format!("a{i}"),
@@ -218,7 +233,7 @@ fn check(ir: &Ir) {
                     ));
                 }
             }
-            if let Some(s) = arc.output {
+            if let Some(s) = arc.output.as_ref().filter(alone) {
                 expected.push((
                     format!("a{i}"),
                     format!("p{}_{}", arc.ty, s),
@@ -228,6 +243,24 @@ fn check(ir: &Ir) {
                 ));
             }
         }
+    }
+    // One arrow for each shared place that a step takes from or puts into, however many objects are in it.
+    for (i, action) in ir.actions.iter().enumerate() {
+        let mut arrows = BTreeSet::new();
+        for arc in &action.arc_variables {
+            let place = |s: &usize| ir.types[arc.ty].states[*s].place;
+            for p in arc.inputs.iter().filter_map(place) {
+                arrows.insert((format!("v{p}"), format!("a{i}")));
+                if arc.preserves() {
+                    arrows.insert((format!("a{i}"), format!("v{p}")));
+                }
+            }
+            for p in arc.output.iter().filter_map(place) {
+                arrows.insert((format!("a{i}"), format!("v{p}")));
+            }
+        }
+        let plain = |(from, to)| (from, to, String::new(), String::new(), String::new());
+        expected.extend(arrows.into_iter().map(plain));
     }
     for (i, c) in ir.channels.iter().enumerate() {
         for (a, action) in ir.actions.iter().enumerate() {

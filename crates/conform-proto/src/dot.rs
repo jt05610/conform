@@ -21,6 +21,9 @@ pub fn to_dot(ir: &Ir) -> String {
     let place = |t: usize, s: usize| format!("p{t}_{s}");
     let unused = |t: usize| format!("n{t}");
     let action = |a: usize| format!("a{a}");
+    let shared = |p: usize| format!("v{p}");
+    // An object in a shared place is drawn there once, together with the others.
+    let alone = |t: usize, s: usize| ir.types[t].states[s].place.is_none();
     let leaves: Vec<_> = ir
         .modules
         .iter()
@@ -29,8 +32,9 @@ pub fn to_dot(ir: &Ir) -> String {
         .collect();
     let clustered = leaves.len() > 1;
     let mut types = BTreeSet::new();
+    let mut places = BTreeSet::new();
     let mut actions = BTreeSet::new();
-    let mut nodes = |out: &mut String, ts: &[usize], acts: &[usize]| {
+    let mut nodes = |out: &mut String, ts: &[usize], ps: &[usize], acts: &[usize]| {
         for &t in ts {
             if !types.insert(t) {
                 continue;
@@ -52,7 +56,7 @@ pub fn to_dot(ir: &Ir) -> String {
                 )
                 .unwrap();
             }
-            for (s, state) in ty.states.iter().enumerate() {
+            for (s, state) in ty.states.iter().enumerate().filter(|(s, _)| alone(t, *s)) {
                 let label = format!("{}\n{}", ty.name, state.name);
                 writeln!(
                     out,
@@ -69,6 +73,20 @@ pub fn to_dot(ir: &Ir) -> String {
                 )
                 .unwrap();
             }
+        }
+        for &p in ps {
+            if !places.insert(p) {
+                continue;
+            }
+            let types = ir.places[p].types.iter().map(|&t| &*ir.types[t].name);
+            let types = types.collect::<Vec<_>>().join(" and ");
+            writeln!(
+                out,
+                "  {} [shape=circle, label={}];",
+                quoted(&shared(p)),
+                quoted(&format!("{}\n{types}", ir.places[p].name))
+            )
+            .unwrap();
         }
         for &a in acts {
             if !actions.insert(a) {
@@ -103,13 +121,16 @@ pub fn to_dot(ir: &Ir) -> String {
                 quoted(&module.package)
             )
             .unwrap();
-            nodes(&mut out, &module.types, &module.actions);
+            let own = |p: &usize| ir.places[*p].package == module.package;
+            let own: Vec<_> = (0..ir.places.len()).filter(own).collect();
+            nodes(&mut out, &module.types, &own, &module.actions);
             out.push_str("  }\n");
         }
     }
     nodes(
         &mut out,
         &(0..ir.types.len()).collect::<Vec<_>>(),
+        &(0..ir.places.len()).collect::<Vec<_>>(),
         &(0..ir.actions.len()).collect::<Vec<_>>(),
     );
     for (a, step) in ir.actions.iter().enumerate() {
@@ -142,15 +163,22 @@ pub fn to_dot(ir: &Ir) -> String {
             if arc.created {
                 edge(&unused(arc.ty), &action(a), &count);
             }
-            for &s in &arc.inputs {
+            for &s in arc.inputs.iter().filter(|s| alone(arc.ty, **s)) {
                 edge(&place(arc.ty, s), &action(a), &input_label);
                 if arc.preserves() {
                     edge(&action(a), &place(arc.ty, s), &input_label);
                 }
             }
-            if let Some(s) = arc.output {
+            if let Some(s) = arc.output.filter(|s| alone(arc.ty, *s)) {
                 edge(&action(a), &place(arc.ty, s), &count);
             }
+        }
+        for arc in &step.vectors {
+            let (from, to) = match arc.input {
+                true => (shared(arc.place), action(a)),
+                false => (action(a), shared(arc.place)),
+            };
+            writeln!(out, "  {} -> {};", quoted(&from), quoted(&to)).unwrap();
         }
     }
     for (i, channel) in ir.channels.iter().enumerate() {

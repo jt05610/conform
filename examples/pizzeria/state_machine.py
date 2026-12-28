@@ -1,7 +1,7 @@
 """The state machine that does what a drawn net does: state_machine.py net.dot [state_machine.png]
 
 A state is the number of tokens in every place (Reisig calls the result the marking graph). It starts with 1, 2 or 3
-unused ids of each type. Links, values and deadlines are left out, and objects of one type are not told apart.
+unused ids of each type. Values and deadlines are left out, and objects of one type are not told apart.
 """
 from collections import Counter, defaultdict, deque
 import re
