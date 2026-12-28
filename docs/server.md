@@ -10,7 +10,7 @@ conform serve app.conform --db postgres://user@localhost/todo
 
 It serves on `127.0.0.1:7400`; `--listen HOST:PORT` changes that. The tables are made at the first start.
 
-**Keep it private.** Version 0.6.0 has no authentication and no TLS: whoever reaches the address can take every step. Keep
+**Keep it private.** Version 0.6.1 has no authentication and no TLS: whoever reaches the address can take every step. Keep
 the default address, or put the server on a private network or behind a proxy that does both. On any other address than a local
 one the server prints a warning.
 
