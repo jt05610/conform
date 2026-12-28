@@ -92,3 +92,83 @@ fn failed_writes_preserve_the_existing_picture() {
     assert_eq!(std::fs::read_to_string(&old).unwrap(), "old picture");
     assert_eq!(std::fs::read_dir(&readonly).unwrap().count(), 1);
 }
+
+const DOOR: &str = r#"syntax = "proto3";
+package door;
+import "conform/options.proto";
+
+message Door {
+  enum State {
+    UNSPECIFIED = 0;
+    CLOSED = 1;
+    OPEN = 2;
+    GONE = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Doors {
+  rpc Install(InstallRequest) returns (InstallResponse) {
+    option (conform.method).action = { output: "Door.CLOSED" };
+  }
+  rpc Close(CloseRequest) returns (CloseResponse) {
+    option (conform.method).action = { input: "Door.OPEN | Door.GONE" output: "Door.CLOSED" };
+  }
+}
+
+message InstallRequest { string door_id = 1; }
+message InstallResponse {}
+message CloseRequest { string door_id = 1; }
+message CloseResponse {}
+"#;
+
+#[test]
+fn a_model_with_errors_is_drawn_if_its_net_is_whole() {
+    let dir = temp("draw-errors");
+    let folder = dir.0.join("door.conform");
+    std::fs::create_dir(&folder).unwrap();
+    let draw = |src: &str| {
+        let (ds, cel) = proto::compile_src("door", src);
+        std::fs::write(folder.join("model.pb"), ds).unwrap();
+        std::fs::write(folder.join("model.cel.json"), cel).unwrap();
+        let _ = std::fs::remove_file(dir.0.join("door.dot"));
+        let r = conform(&dir.0, "draw door.conform door.dot");
+        (r, std::fs::read_to_string(dir.0.join("door.dot")).ok())
+    };
+    let red = |dot: &str| -> Vec<String> {
+        let lines = dot.lines().filter(|l| l.contains("#ff0000"));
+        lines.map(|l| l.trim().to_owned()).collect()
+    };
+
+    let (r, dot) = draw(DOOR);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.err.contains("error[leaves_terminal]"), "{r:?}");
+    assert_eq!(
+        red(&dot.unwrap()),
+        [
+            r##""p0_2" -> "a1" [color="#ff0000", fontcolor="#ff0000", penwidth=3, label="one of\nleaves_terminal"];"##
+        ]
+    );
+
+    let (r, dot) = draw(&edited(
+        DOOR,
+        &[(
+            "output: \"Door.CLOSED\" };\n  }\n  rpc Close",
+            "output: \"Door.GONE\" };\n  }\n  rpc Close",
+        )],
+    ));
+    assert_eq!(r.code, 0, "{r:?}");
+    for code in ["leaves_terminal", "created_at_an_end"] {
+        assert!(r.err.contains(&format!("error[{code}]")), "{r:?}");
+    }
+    assert_eq!(red(&dot.unwrap()).len(), 2);
+
+    let (r, dot) = draw(&edited(DOOR, &[(" [(conform.state).terminal = true]", "")]));
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.err.contains("error[no_terminal_state]"), "{r:?}");
+    assert!(red(&dot.unwrap()).is_empty());
+
+    let (r, dot) = draw(&edited(DOOR, &[("Door.OPEN | Door.GONE", "Door.AJAR")]));
+    assert_eq!(r.code, 2, "{r:?}");
+    assert_eq!(dot, None);
+}

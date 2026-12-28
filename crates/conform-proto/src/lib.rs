@@ -288,6 +288,7 @@ pub fn model_hash(descriptor_set: &[u8], cel_json: &[u8]) -> String {
 
 /// Result of analyzing a model.
 pub struct Analysis {
+    /// The net, also of a model with errors if they leave nothing out of it. Only `diagnostics` says whether there are any.
     pub ir: Option<ir::Ir>,
     pub diagnostics: Vec<Diagnostic>,
     pub files: Vec<String>,
@@ -327,7 +328,7 @@ pub(crate) fn lowered(a: Analysis) -> Result<Compiled, Box<Analysis>> {
         .collect();
     if !endless.is_empty() {
         return Err(Box::new(Analysis {
-            ir: None,
+            ir: Some(ir),
             diagnostics: endless,
             files: a.files,
         }));

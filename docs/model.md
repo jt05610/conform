@@ -365,6 +365,10 @@ After 1 and 2 nothing is written, and an older folder stays. `--json` prints the
 picture before you prove: a missing arrow is easy to see. A circle such as `new Job` is where a kind of object starts: it holds the ids that
 no object has yet, and a step that creates an object takes one. A double circle is a terminal state.
 
+A model with errors is drawn too, if the net can be read completely, for example when a step takes an object out of a terminal state. `draw`
+prints the errors, and an arrow that is an error itself is red and has its name. After any other error, such as an unknown state, arrows could be
+missing, so nothing is drawn. `conform prove` refuses every error.
+
 ## Limits
 
 - Conform proves the rules that you wrote, not that they are what you meant.

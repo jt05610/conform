@@ -1,4 +1,4 @@
-//! Graphviz rendering of the resolved net.
+//! Graphviz rendering of the resolved net. An arrow that breaks a check of the model is red and names the error.
 
 use crate::ir::{ArcVariableIr, Ir, ModuleKind};
 use std::collections::BTreeSet;
@@ -17,6 +17,7 @@ pub fn to_dot(ir: &Ir) -> String {
     const COLORS: [&str; 6] = [
         "#1f5fbf", "#a13232", "#23733c", "#80539b", "#946000", "#006d75",
     ];
+    const ERROR: &str = "#ff0000";
     let mut out = String::from("digraph conform {\n  rankdir=TB;\n  node [fontname=Helvetica];\n");
     let place = |t: usize, s: usize| format!("p{t}_{s}");
     let unused = |t: usize| format!("n{t}");
@@ -135,6 +136,7 @@ pub fn to_dot(ir: &Ir) -> String {
     );
     for (a, step) in ir.actions.iter().enumerate() {
         for arc in &step.arc_variables {
+            let ty = &ir.types[arc.ty];
             let count = match (arc.min, arc.max) {
                 (1, 1) => String::new(),
                 (min, max) if min == max => min.to_string(),
@@ -146,31 +148,39 @@ pub fn to_dot(ir: &Ir) -> String {
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let mut edge = |from: &str, to: &str, label: &str| {
+            let mut edge = |from: &str, to: &str, label: &str, error: Option<&str>| {
                 write!(
                     out,
                     "  {} -> {} [color=\"{}\"",
                     quoted(from),
                     quoted(to),
-                    COLORS[arc.ty % COLORS.len()]
+                    error.map_or(COLORS[arc.ty % COLORS.len()], |_| ERROR)
                 )
                 .unwrap();
+                if error.is_some() {
+                    write!(out, ", fontcolor=\"{ERROR}\", penwidth=3").unwrap();
+                }
+                let label = [label, error.unwrap_or_default()];
+                let label = label.iter().filter(|s| !s.is_empty());
+                let label = label.copied().collect::<Vec<_>>().join("\n");
                 if !label.is_empty() {
-                    write!(out, ", label={}", quoted(label)).unwrap();
+                    write!(out, ", label={}", quoted(&label)).unwrap();
                 }
                 out.push_str("];\n");
             };
             if arc.created {
-                edge(&unused(arc.ty), &action(a), &count);
+                edge(&unused(arc.ty), &action(a), &count, None);
             }
             for &s in arc.inputs.iter().filter(|s| alone(arc.ty, **s)) {
-                edge(&place(arc.ty, s), &action(a), &input_label);
+                let error = arc.leaves_terminal(ty, s).then_some("leaves_terminal");
+                edge(&place(arc.ty, s), &action(a), &input_label, error);
                 if arc.preserves() {
-                    edge(&action(a), &place(arc.ty, s), &input_label);
+                    edge(&action(a), &place(arc.ty, s), &input_label, None);
                 }
             }
             if let Some(s) = arc.output.filter(|s| alone(arc.ty, *s)) {
-                edge(&action(a), &place(arc.ty, s), &count);
+                let error = arc.created_at_an_end(ty).then_some("created_at_an_end");
+                edge(&action(a), &place(arc.ty, s), &count, error);
             }
         }
         for arc in &step.vectors {

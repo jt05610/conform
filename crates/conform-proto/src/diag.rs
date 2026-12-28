@@ -142,3 +142,21 @@ impl Diagnostic {
 pub fn has_errors(d: &[Diagnostic]) -> bool {
     d.iter().any(|x| x.severity == Severity::Error)
 }
+
+/// The errors about a net that was read completely: no object, state or arc is missing from it. After any other error
+/// something may be missing.
+const NET_IS_WHOLE: [&str; 8] = [
+    "attribute_uninitialized",
+    "created_at_an_end",
+    "leaves_terminal",
+    "no_terminal_state",
+    "rule_without_object",
+    "unfilled_response",
+    "unset_field",
+    "unsigned_field",
+];
+
+pub(crate) fn net_is_whole(d: &[Diagnostic]) -> bool {
+    d.iter()
+        .all(|x| x.severity != Severity::Error || NET_IS_WHOLE.contains(&x.code))
+}
