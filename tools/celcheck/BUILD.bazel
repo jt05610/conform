@@ -1,0 +1,76 @@
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("//bazel:cel.bzl", "model_cel")
+
+exports_files(["go.mod"])
+
+go_library(
+    name = "celcheck_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/jt05610/conform/tools/celcheck",
+    deps = [
+        "@com_github_google_cel_go//cel",
+        "@com_github_google_cel_go//common/ast",
+        "@com_github_google_cel_go//common/overloads",
+        "@com_github_google_cel_go//common/types",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//encoding/prototext",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//reflect/protodesc",
+        "@org_golang_google_protobuf//reflect/protoreflect",
+        "@org_golang_google_protobuf//reflect/protoregistry",
+        "@org_golang_google_protobuf//types/descriptorpb",
+        "@org_golang_google_protobuf//types/dynamicpb",
+    ],
+)
+
+go_binary(
+    name = "celcheck",
+    embed = [":celcheck_lib"],
+    visibility = ["//visibility:public"],
+)
+
+[
+    proto_library(
+        name = name + "_proto",
+        srcs = ["testdata/%s.proto" % name],
+        strip_import_prefix = "testdata",
+        deps = [
+            "//proto/conform:options_proto",
+            "@protobuf//:duration_proto",
+            "@protobuf//:timestamp_proto",
+            "@protovalidate//proto/protovalidate/buf/validate:validate_proto",
+        ],
+    )
+    for name in ["good", "bad"]
+]
+
+[
+    model_cel(
+        name = name,
+        proto = ":%s_proto" % name,
+    )
+    for name in ["good", "bad"]
+]
+
+[
+    model_cel(
+        name = name + "_migration",
+        migration = "testdata/%s.migration.txtpb" % name,
+        proto = ":good_proto",
+    )
+    for name in ["good", "bad"]
+]
+
+go_test(
+    name = "celcheck_test",
+    srcs = ["main_test.go"],
+    data = [
+        ":bad.cel.json",
+        ":bad_migration.cel.json",
+        ":good.cel.json",
+        ":good_migration.cel.json",
+    ],
+    embed = [":celcheck_lib"],
+    size = "small",
+)

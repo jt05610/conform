@@ -1,0 +1,193 @@
+//! Graphviz rendering of the resolved net.
+
+use crate::ir::{ArcVariableIr, Ir, ModuleKind};
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+fn quoted(s: &str) -> String {
+    format!(
+        "\"{}\"",
+        s.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+    )
+}
+
+pub fn to_dot(ir: &Ir) -> String {
+    const COLORS: [&str; 6] = [
+        "#1f5fbf", "#a13232", "#23733c", "#80539b", "#946000", "#006d75",
+    ];
+    let mut out = String::from("digraph conform {\n  rankdir=TB;\n  node [fontname=Helvetica];\n");
+    let place = |t: usize, s: usize| format!("p{t}_{s}");
+    let unused = |t: usize| format!("n{t}");
+    let action = |a: usize| format!("a{a}");
+    let leaves: Vec<_> = ir
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.kind == ModuleKind::Leaf)
+        .collect();
+    let clustered = leaves.len() > 1;
+    let mut types = BTreeSet::new();
+    let mut actions = BTreeSet::new();
+    let mut nodes = |out: &mut String, ts: &[usize], acts: &[usize]| {
+        for &t in ts {
+            if !types.insert(t) {
+                continue;
+            }
+            let ty = &ir.types[t];
+            // The start place: the ids that no object has yet. A step that creates an object takes one.
+            let created = |v: &ArcVariableIr| v.created && v.ty == t;
+            if ir
+                .actions
+                .iter()
+                .any(|a| a.arc_variables.iter().any(created))
+            {
+                writeln!(
+                    out,
+                    "  {} [shape=circle, label={}, color=\"{color}\", fontcolor=\"{color}\"];",
+                    quoted(&unused(t)),
+                    quoted(&format!("new\n{}", ty.name)),
+                    color = COLORS[t % COLORS.len()]
+                )
+                .unwrap();
+            }
+            for (s, state) in ty.states.iter().enumerate() {
+                let label = format!("{}\n{}", ty.name, state.name);
+                writeln!(
+                    out,
+                    "  {} [shape={}, label={}, color=\"{}\", fontcolor=\"{}\"];",
+                    quoted(&place(t, s)),
+                    if ty.terminal.contains(&s) {
+                        "doublecircle"
+                    } else {
+                        "circle"
+                    },
+                    quoted(&label),
+                    COLORS[t % COLORS.len()],
+                    COLORS[t % COLORS.len()]
+                )
+                .unwrap();
+            }
+        }
+        for &a in acts {
+            if !actions.insert(a) {
+                continue;
+            }
+            let mut label = ir.actions[a].activity.clone();
+            if ir
+                .types
+                .iter()
+                .flat_map(|t| &t.states)
+                .any(|s| s.on_leave_by.contains(&a))
+            {
+                label.push_str("\nat the deadline");
+            }
+            if ir.actions[a].spontaneous {
+                label.push_str("\nby itself");
+            }
+            writeln!(
+                out,
+                "  {} [shape=box, style=filled, fillcolor=\"#222222\", fontcolor=white, label={}];",
+                quoted(&action(a)),
+                quoted(&label)
+            )
+            .unwrap();
+        }
+    };
+    if clustered {
+        for (i, module) in leaves {
+            writeln!(
+                out,
+                "  subgraph cluster_{i} {{\n    label={};\n    style=rounded;",
+                quoted(&module.package)
+            )
+            .unwrap();
+            nodes(&mut out, &module.types, &module.actions);
+            out.push_str("  }\n");
+        }
+    }
+    nodes(
+        &mut out,
+        &(0..ir.types.len()).collect::<Vec<_>>(),
+        &(0..ir.actions.len()).collect::<Vec<_>>(),
+    );
+    for (a, step) in ir.actions.iter().enumerate() {
+        for arc in &step.arc_variables {
+            let count = match (arc.min, arc.max) {
+                (1, 1) => String::new(),
+                (min, max) if min == max => min.to_string(),
+                (min, max) => format!("{min}..{max}"),
+            };
+            let alternative = if arc.inputs.len() > 1 { "one of" } else { "" };
+            let input_label = [alternative, &count]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut edge = |from: &str, to: &str, label: &str| {
+                write!(
+                    out,
+                    "  {} -> {} [color=\"{}\"",
+                    quoted(from),
+                    quoted(to),
+                    COLORS[arc.ty % COLORS.len()]
+                )
+                .unwrap();
+                if !label.is_empty() {
+                    write!(out, ", label={}", quoted(label)).unwrap();
+                }
+                out.push_str("];\n");
+            };
+            if arc.created {
+                edge(&unused(arc.ty), &action(a), &count);
+            }
+            for &s in &arc.inputs {
+                edge(&place(arc.ty, s), &action(a), &input_label);
+                if arc.preserves() {
+                    edge(&action(a), &place(arc.ty, s), &input_label);
+                }
+            }
+            if let Some(s) = arc.output {
+                edge(&action(a), &place(arc.ty, s), &count);
+            }
+        }
+    }
+    for (i, channel) in ir.channels.iter().enumerate() {
+        let message = format!("m{i}");
+        writeln!(
+            out,
+            "  {} [shape=ellipse, style=dashed, label={}];",
+            quoted(&message),
+            quoted(&channel.message)
+        )
+        .unwrap();
+        for (a, step) in ir.actions.iter().enumerate() {
+            if step.emits.iter().any(|e| e.message == channel.message) {
+                writeln!(
+                    out,
+                    "  {} -> {} [style=dashed];",
+                    quoted(&action(a)),
+                    quoted(&message)
+                )
+                .unwrap();
+            }
+        }
+        for receiver in &channel.receivers {
+            let label = if receiver.late {
+                ", label=\"after the deadline\""
+            } else {
+                ""
+            };
+            writeln!(
+                out,
+                "  {} -> {} [style=dashed{label}];",
+                quoted(&message),
+                quoted(&action(receiver.to))
+            )
+            .unwrap();
+        }
+    }
+    out.push_str("}\n");
+    out
+}

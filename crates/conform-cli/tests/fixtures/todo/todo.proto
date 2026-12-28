@@ -1,0 +1,86 @@
+// A shared todo list. One rule: a person does one task at a time.
+syntax = "proto3";
+
+package todo;
+
+import "conform/options.proto";
+
+message Task {
+  enum State {
+    UNSPECIFIED = 0;
+    TODO = 1;
+    DOING = 2;
+    DONE = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  // Whose task it is.
+  string person_id = 2 [(conform.field).reference = "Person"];
+}
+
+message Person {
+  // The rule: a busy person does one task, and anyone else does none.
+  option (conform.message).invariant =
+      "(this.state == Person.State.BUSY && this.doing == 1) || (this.state != Person.State.BUSY && this.doing == 0)";
+  enum State {
+    UNSPECIFIED = 0;
+    FREE = 1;
+    BUSY = 2;
+    LEFT = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 doing = 2;
+}
+
+message TaskFinished {
+  string task_id = 1 [(conform.field).reference = "Task"];
+}
+
+service Todo {
+  rpc AddPerson(AddPersonRequest) returns (AddPersonResponse) {
+    option (conform.method).action = {
+      output: "Person.FREE"
+      set: { field: "person.doing" to: "0" }
+    };
+  }
+  rpc AddTask(AddTaskRequest) returns (AddTaskResponse) {
+    option (conform.method).action = {
+      output: "Task.TODO"
+      set: { field: "task.person_id" to: "request.person_id" }
+    };
+  }
+  // The task and the person move together, or neither does.
+  rpc Start(StartRequest) returns (StartResponse) {
+    option (conform.method).action = {
+      input: ["Task.TODO", "Person.FREE"]
+      output: ["Task.DOING", "Person.BUSY"]
+      guard: "task.person_id == person.id"
+      set: { field: "person.doing" to: "person.doing + 1" }
+    };
+  }
+  rpc Finish(FinishRequest) returns (FinishResponse) {
+    option (conform.method).action = {
+      input: ["Task.DOING", "Person.BUSY"]
+      output: ["Task.DONE", "Person.FREE"]
+      guard: "task.person_id == person.id"
+      set: { field: "person.doing" to: "person.doing - 1" }
+      emit: "todo.TaskFinished{task_id: request.task_id}"
+    };
+  }
+  rpc Leave(LeaveRequest) returns (LeaveResponse) {
+    option (conform.method).action = { input: "Person.FREE" output: "Person.LEFT" };
+  }
+}
+
+message AddPersonRequest { string person_id = 1; }
+message AddPersonResponse {}
+message AddTaskRequest {
+  string task_id = 1;
+  string person_id = 2 [(conform.field).reference = "Person"];
+}
+message AddTaskResponse {}
+message StartRequest { string task_id = 1; string person_id = 2; }
+message StartResponse {}
+message FinishRequest { string task_id = 1; string person_id = 2; }
+message FinishResponse {}
+message LeaveRequest { string person_id = 1; }
+message LeaveResponse {}

@@ -1,0 +1,14 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# conform-engine tests/fixtures/ledger_adopt.migration: adopt decimal(6); the stored integers stay.
+type {
+  name: "Stock"
+  field { name: "opening" value: "old.opening" }
+  field { name: "added" value: "old.added" }
+  field { name: "removed" value: "old.removed" }
+  field { name: "quantity" value: "old.quantity" }
+}
+type {
+  name: "Entry"
+  field { name: "amount" value: "old.amount" }
+}

@@ -1,0 +1,28 @@
+// Conform takes a message after each step of its own, so `Stopped` comes before the four steps of a bill are done.
+syntax = "proto3";
+package shop;
+import "bills.proto";
+import "conform/options.proto";
+import "orders.proto";
+
+option (conform.file).channel = {
+  from: "orders.Started"
+  to: ["bills.Bills.Start", "bills.Bills.Resume", "bills.Bills.Restart", "bills.Bills.LateStart"]
+};
+
+option (conform.file).channel = {
+  from: "orders.Stopped"
+  to: ["bills.Bills.Stop", "bills.Bills.StopAgain", "bills.Bills.LateStop", "bills.Bills.StopFirst"]
+};
+
+// An order and its bill start together, so each order has a bill of its own.
+service Shop {
+  rpc Begin(BeginRequest) returns (Empty) {
+    option (conform.method).action = {
+      output: ["orders.Order.NEW", "bills.Bill.WAITING"]
+      set: { field: "order.bill_id" to: "request.bill_id" }
+    };
+  }
+}
+message BeginRequest { string order_id = 1; string bill_id = 2; }
+message Empty {}

@@ -1,0 +1,17 @@
+// Ann orders, and the kitchen makes a pizza.
+syntax = "proto3";
+
+package pizzeria;
+
+import "conform/options.proto";
+import "dinner.proto";
+import "kitchen.proto";
+
+option (conform.file).channel = {
+  from: "dinner.Ordered"
+  to: "kitchen.Kitchen.AddTicket"
+};
+option (conform.file).channel = {
+  from: "kitchen.PizzaBaked"
+  to: "dinner.Dinner.Plate"
+};

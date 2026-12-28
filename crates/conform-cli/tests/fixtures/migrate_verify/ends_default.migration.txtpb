@@ -1,0 +1,3 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# Everything by default: `closed` stays `closed`.

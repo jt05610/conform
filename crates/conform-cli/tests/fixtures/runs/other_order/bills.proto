@@ -1,0 +1,33 @@
+syntax = "proto3";
+package bills;
+import "conform/options.proto";
+
+message Bill {
+  enum State {
+    UNSPECIFIED = 0;
+    DRAFT = 1;
+    SENT = 2 [(conform.state).terminal = true];
+    WAITING = 9 [(conform.state).interface = true];
+  }
+  State state = 1;
+}
+
+service Bills {
+  rpc Draft(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.WAITING" output: "Bill.DRAFT" };
+  }
+  rpc LatePlaced(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.DRAFT | Bill.SENT" output: "Bill.DRAFT | Bill.SENT" };
+  }
+  rpc Send(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.DRAFT" output: "Bill.SENT" };
+  }
+  rpc Express(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.WAITING" output: "Bill.SENT" };
+  }
+  rpc LateConfirmed(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.SENT" output: "Bill.SENT" };
+  }
+}
+message BillRequest { string bill_id = 1; }
+message Empty {}

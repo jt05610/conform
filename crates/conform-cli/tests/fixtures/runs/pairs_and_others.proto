@@ -1,0 +1,77 @@
+// `pairs.proto` with two types that have nothing to do with it.
+syntax = "proto3";
+package others;
+import "conform/options.proto";
+
+message T {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    C = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+message U {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    END = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+message V {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    END = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "T.A(x)" };
+  }
+  rpc PairA(PairARequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.A(x)", "T.A(y)"] output: ["T.B(x)", "T.END(y)"] };
+  }
+  rpc Step(StepRequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.B(x)", "T.A(y)"] output: ["T.C(x)", "T.END(y)"] };
+  }
+  rpc PairC(PairCRequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.C(x)", "T.C(y)"] output: ["T.END(x)", "T.END(y)"] };
+  }
+  rpc MakeU(MakeURequest) returns (Empty) {
+    option (conform.method).action = { output: "U.A" };
+  }
+  rpc GoU(GoURequest) returns (Empty) {
+    option (conform.method).action = { input: "U.A" output: "U.B" };
+  }
+  rpc EndU(EndURequest) returns (Empty) {
+    option (conform.method).action = { input: "U.B" output: "U.END" };
+  }
+  rpc MakeV(MakeVRequest) returns (Empty) {
+    option (conform.method).action = { output: "V.A" };
+  }
+  rpc GoV(GoVRequest) returns (Empty) {
+    option (conform.method).action = { input: "V.A" output: "V.B" };
+  }
+  rpc EndV(EndVRequest) returns (Empty) {
+    option (conform.method).action = { input: "V.B" output: "V.END" };
+  }
+}
+message Empty {}
+message MakeRequest { string x_id = 1; }
+message PairARequest { string x_id = 1; string y_id = 2; }
+message StepRequest { string x_id = 1; string y_id = 2; }
+message PairCRequest { string x_id = 1; string y_id = 2; }
+message MakeURequest { string u_id = 1; }
+message GoURequest { string u_id = 1; }
+message EndURequest { string u_id = 1; }
+message MakeVRequest { string v_id = 1; }
+message GoVRequest { string v_id = 1; }
+message EndVRequest { string v_id = 1; }

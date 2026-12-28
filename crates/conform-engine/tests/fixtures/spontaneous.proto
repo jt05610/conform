@@ -1,0 +1,99 @@
+// Jobs wait for a machine, which is cleaned after each job.
+syntax = "proto3";
+package jobs.v1;
+import "conform/options.proto";
+
+message Job {
+  enum State {
+    UNSPECIFIED = 0;
+    WAITING = 1;
+    RUNNING = 2;
+    CRASHED = 3;
+    DONE = 4 [(conform.state).terminal = true];
+    FAILED = 5 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 size = 2;
+  int64 tries = 3;
+}
+message Machine {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+    USED = 2;
+    RETIRED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 room = 2;
+}
+message Empty {}
+message SubmitRequest { string job_id = 1; int64 size = 2; }
+message InstallRequest { string machine_id = 1; int64 room = 2; }
+message StartRequest { string job_id = 1; string machine_id = 2; }
+message JobRequest { string job_id = 1; }
+message MachineRequest { string machine_id = 1; }
+
+service Jobs {
+  rpc Submit(SubmitRequest) returns (Empty) {
+    option (conform.method).action = {
+      output: "Job.WAITING"
+      set: { field: "job.size" to: "request.size" }
+      set: { field: "job.tries" to: "0" }
+    };
+  }
+  rpc Install(InstallRequest) returns (Empty) {
+    option (conform.method).action = {
+      output: "Machine.IDLE"
+      set: { field: "machine.room" to: "request.room" }
+    };
+  }
+  rpc Start(StartRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: ["Job.WAITING", "Machine.IDLE"]
+      output: ["Job.RUNNING", "Machine.USED"]
+      guard: "job.size <= machine.room"
+      set: { field: "job.tries" to: "job.tries + 1" }
+      spontaneous: true
+    };
+  }
+  rpc Crash(JobRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Job.RUNNING"
+      output: "Job.CRASHED"
+    };
+  }
+  rpc Retry(JobRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Job.CRASHED"
+      output: "Job.WAITING"
+      guard: "job.tries < 2"
+      spontaneous: true
+    };
+  }
+  rpc GiveUp(JobRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Job.CRASHED"
+      output: "Job.FAILED"
+      guard: "job.tries >= 2"
+      spontaneous: true
+    };
+  }
+  rpc Finish(JobRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Job.RUNNING"
+      output: "Job.DONE"
+    };
+  }
+  rpc Clean(MachineRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Machine.USED"
+      output: "Machine.IDLE"
+    };
+  }
+  rpc Retire(MachineRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Machine.IDLE"
+      output: "Machine.RETIRED"
+    };
+  }
+}

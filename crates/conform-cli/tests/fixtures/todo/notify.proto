@@ -1,0 +1,34 @@
+// Notices to send, each about one finished task.
+syntax = "proto3";
+
+package notify;
+
+import "conform/options.proto";
+import "todo.proto";
+
+message Notice {
+  enum State {
+    UNSPECIFIED = 0;
+    WAITING = 1;
+    SENT = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string task_id = 2 [(conform.field).reference = "todo.Task"];
+}
+
+service Notify {
+  rpc AddNotice(AddNoticeRequest) returns (AddNoticeResponse) {
+    option (conform.method).action = {
+      output: "Notice.WAITING"
+      set: { field: "notice.task_id" to: "request.task_id" }
+    };
+  }
+  rpc MarkSent(MarkSentRequest) returns (MarkSentResponse) {
+    option (conform.method).action = { input: "Notice.WAITING" output: "Notice.SENT" };
+  }
+}
+
+message AddNoticeRequest { string task_id = 1 [(conform.field).reference = "todo.Task"]; }
+message AddNoticeResponse { string notice_id = 1; }
+message MarkSentRequest { string notice_id = 1; }
+message MarkSentResponse {}

@@ -1,0 +1,5 @@
+# States keep their names; `total` is computed from `qty`.
+type {
+  name: "Order"
+  field { name: "total" value: "old.qty * 100 + 5" }
+}

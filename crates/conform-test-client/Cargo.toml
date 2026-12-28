@@ -1,0 +1,20 @@
+[package]
+name = "conform-test-client"
+description = "The gRPC code that a user would generate, for the tests of `conform serve`"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "conform_test_client"
+path = "src/lib.rs"
+
+[dependencies]
+prost = "0.14"
+prost-types = "0.14"
+tonic = { version = "0.14", default-features = false, features = ["channel", "codegen"] }
+tonic-prost = "0.14"
+
+[build-dependencies]
+tonic-prost-build = "0.14"

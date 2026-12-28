@@ -1,0 +1,7 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# Every task starts approved, urgent or not: breaks `approved_was_urgent`.
+type {
+  name: "Task"
+  field { name: "approved" value: "true" }
+}

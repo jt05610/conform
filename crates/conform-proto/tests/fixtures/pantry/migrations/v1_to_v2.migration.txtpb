@@ -1,0 +1,9 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# v1_to_v2.migration.
+type {
+  name: "Lot"
+  state { from: "archived" to: "discarded" }       # `archived` is retired
+  field { name: "weight" value: "old.weight" }      # same stored integer: grams become thousandths of a kilogram
+  field { name: "shelf_life" value: "7" }           # the new attribute, for lots that already exist
+}

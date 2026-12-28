@@ -1,0 +1,7 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# The new `approved` starts false.
+type {
+  name: "Task"
+  field { name: "approved" value: "false" }
+}

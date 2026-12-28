@@ -1,0 +1,66 @@
+// Sensors that belong to a station. A step that takes both checks it.
+syntax = "proto3";
+package stations;
+import "conform/options.proto";
+
+message Station {
+  option (conform.message).invariant = "this.broken == 0";
+  option (conform.message).invariant = "this.state != Station.State.CLOSED || this.broken == 0";
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    CLOSED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 seen = 2;
+  int64 broken = 3;
+}
+message Sensor {
+  enum State {
+    UNSPECIFIED = 0;
+    LIVE = 1;
+    RETIRED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string station_id = 2 [(conform.field).reference = "Station"];
+}
+service Stations {
+  rpc Open(OpenRequest) returns (OpenResponse) { option (conform.method).action = {
+    output: "Station.OPEN"
+    set: { field: "station.seen" to: "0" }
+    set: { field: "station.broken" to: "0" }
+  }; }
+  rpc Close(CloseRequest) returns (CloseResponse) { option (conform.method).action = {
+    input: "Station.OPEN"
+    output: "Station.CLOSED"
+    guard: "station.broken == 0"
+  }; }
+  rpc Add(AddRequest) returns (AddResponse) { option (conform.method).action = {
+    input: "Station.OPEN"
+    output: ["Station.OPEN", "Sensor.LIVE"]
+    set: { field: "sensor.station_id" to: "station.id" }
+  }; }
+  rpc See(SeeRequest) returns (SeeResponse) { option (conform.method).action = {
+    input: ["Sensor.LIVE", "Station.OPEN"]
+    output: ["Sensor.LIVE", "Station.OPEN"]
+    guard: "sensor.station_id == station.id"
+    set: { field: "station.seen" to: "station.seen + 1" }
+  }; }
+  // To another station.
+  rpc Move(MoveRequest) returns (MoveResponse) { option (conform.method).action = {
+    input: ["Sensor.LIVE", "Station.OPEN"]
+    output: ["Sensor.LIVE", "Station.OPEN"]
+    guard: "station.id != sensor.station_id"
+    set: { field: "sensor.station_id" to: "station.id" }
+  }; }
+  rpc Remove(RemoveRequest) returns (RemoveResponse) { option (conform.method).action = {
+    input: "Sensor.LIVE"
+    output: "Sensor.RETIRED"
+  }; }
+}
+message OpenRequest { string station_id = 1; }                      message OpenResponse {}
+message CloseRequest { string station_id = 1; }                     message CloseResponse {}
+message AddRequest { string station_id = 1; string sensor_id = 2; }   message AddResponse {}
+message SeeRequest { string station_id = 1; string sensor_id = 2; }   message SeeResponse {}
+message MoveRequest { string station_id = 1; string sensor_id = 2; }  message MoveResponse {}
+message RemoveRequest { string sensor_id = 1; }                     message RemoveResponse {}

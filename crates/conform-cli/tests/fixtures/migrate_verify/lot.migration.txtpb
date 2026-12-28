@@ -1,0 +1,10 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# conform-cli tests/fixtures/migrate_verify/lot.migration: adopt decimal(6); the stored integers
+# stay, now read as millionths.
+type {
+  name: "Lot"
+  field { name: "orig" value: "old.orig" }
+  field { name: "qty" value: "old.qty" }
+  field { name: "taken" value: "old.taken" }
+}

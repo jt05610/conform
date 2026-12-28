@@ -1,0 +1,13 @@
+// The whole system: a finished task creates a notice about it.
+syntax = "proto3";
+
+package app;
+
+import "conform/options.proto";
+import "notify.proto";
+import "todo.proto";
+
+option (conform.file).channel = {
+  from: "todo.TaskFinished"
+  to: "notify.Notify.AddNotice"
+};

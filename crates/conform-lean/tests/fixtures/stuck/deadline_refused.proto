@@ -1,0 +1,39 @@
+// Refused: a job that was touched three times has a deadline that nothing can act on.
+syntax = "proto3";
+package stuck.deadline.v1;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message Job {
+  enum State {
+    UNSPECIFIED = 0;
+    RUNNING = 1 [(conform.state) = {
+      leave_by: "this.since + duration('60s')"
+      on_leave_by: "Jobs.Expire"
+    }];
+    EXPIRED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 touches = 2;
+  google.protobuf.Timestamp since = 3;
+}
+message JobRequest { string job_id = 1; }
+message Empty {}
+
+service Jobs {
+  rpc Create(JobRequest) returns (Empty) { option (conform.method).action = {
+      output: "Job.RUNNING"
+      set: { field: "job.touches" to: "0" }
+      set: { field: "job.since" to: "event.time" }
+    }; }
+  rpc Touch(JobRequest) returns (Empty) { option (conform.method).action = {
+      input: "Job.RUNNING"
+      output: "Job.RUNNING"
+      set: { field: "job.touches" to: "job.touches + 1" }
+    }; }
+  rpc Expire(JobRequest) returns (Empty) { option (conform.method).action = {
+      input: "Job.RUNNING"
+      output: "Job.EXPIRED"
+      guard: "job.touches < 3"
+    }; }
+}

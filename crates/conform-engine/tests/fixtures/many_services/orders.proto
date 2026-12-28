@@ -1,0 +1,33 @@
+// One of two command services of the "fulfilment" model; shipments.proto is the other.
+syntax = "proto3";
+
+package orders.v1;
+
+import "conform/options.proto";
+
+message Order {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    DONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Orders {
+  rpc Create(CreateRequest) returns (CreateResponse) {
+    option (conform.method).action = { output: "Order.OPEN" };
+  }
+  rpc Complete(CompleteRequest) returns (CompleteResponse) {
+    option (conform.method).action = { input: "Order.OPEN" output: "Order.DONE" };
+  }
+}
+
+message CreateRequest {}
+message CreateResponse {
+  string order_id = 1;
+}
+message CompleteRequest {
+  string order_id = 1;
+}
+message CompleteResponse {}

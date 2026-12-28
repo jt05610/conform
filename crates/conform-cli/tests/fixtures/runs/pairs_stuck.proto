@@ -1,0 +1,35 @@
+// It takes three things to get one to `d`, which nothing leaves.
+syntax = "proto3";
+package stuck;
+import "conform/options.proto";
+
+message T {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    D = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "T.A(x)" };
+  }
+  rpc PairA(PairARequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.A(x)", "T.A(y)"] output: ["T.B(x)", "T.END(y)"] };
+  }
+  rpc Quit(QuitRequest) returns (Empty) {
+    option (conform.method).action = { input: "T.B(x)" output: "T.END(x)" };
+  }
+  rpc PairB(PairBRequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.B(x)", "T.B(y)"] output: ["T.D(x)", "T.END(y)"] };
+  }
+}
+message Empty {}
+message MakeRequest { string x_id = 1; }
+message PairARequest { string x_id = 1; string y_id = 2; }
+message QuitRequest { string x_id = 1; }
+message PairBRequest { string x_id = 1; string y_id = 2; }

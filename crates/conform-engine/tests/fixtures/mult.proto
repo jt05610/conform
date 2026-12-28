@@ -1,0 +1,78 @@
+// Each A holds the id of a B.
+syntax = "proto3";
+
+package mult.v1;
+
+import "conform/options.proto";
+
+message A {
+  enum State {
+    UNSPECIFIED = 0;
+    S = 1;
+    GONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string b_id = 2 [(conform.field).reference = "B"];
+}
+
+message B {
+  enum State {
+    UNSPECIFIED = 0;
+    S = 1;
+    GONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service MultCommands {
+  rpc MakeB(MakeBRequest) returns (MakeBResponse) {
+    option (conform.method).action = {
+      output: "B.S"
+    };
+  }
+  rpc MakeA(MakeARequest) returns (MakeAResponse) {
+    option (conform.method).action = {
+      input: "B.S"
+      output: ["B.S", "A.S"]
+      set: { field: "a.b_id" to: "b.id" }
+    };
+  }
+  rpc RetireA(RetireARequest) returns (RetireAResponse) {
+    option (conform.method).action = {
+      input: "A.S"
+      output: "A.GONE"
+    };
+  }
+  rpc RetireB(RetireBRequest) returns (RetireBResponse) {
+    option (conform.method).action = {
+      input: "B.S"
+      output: "B.GONE"
+    };
+  }
+}
+
+message MakeBRequest {}
+
+message MakeBResponse {
+  string b_id = 1;
+}
+
+message MakeARequest {
+  string b_id = 1;
+}
+
+message MakeAResponse {
+  string a_id = 1;
+}
+
+message RetireARequest {
+  string a_id = 1;
+}
+
+message RetireAResponse {}
+
+message RetireBRequest {
+  string b_id = 1;
+}
+
+message RetireBResponse {}

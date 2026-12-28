@@ -1,0 +1,61 @@
+// The composite. A pizza bakes for eight minutes, and two minutes later it is burnt.
+syntax = "proto3";
+package kitchen;
+import "conform/options.proto";
+import "oven.proto";
+import "pizza.proto";
+
+message Baking {
+  option (conform.message).place = {
+    leave_by: "pizza.since + duration('8m')"
+    on_leave_by: "Kitchen.Ding"
+    invariant: "pizza.stretched <= 2"
+  };
+  string pizza_id = 1 [(conform.field).reference = "pizza.Pizza"];
+  string oven_id = 2 [(conform.field).reference = "oven.Oven"];
+}
+// The object with the deadline does not have to be the first one.
+message Done {
+  option (conform.message).place = {
+    leave_by: "pizza.since + duration('2m')"
+    on_leave_by: "Kitchen.Burn"
+  };
+  string oven_id = 1 [(conform.field).reference = "oven.Oven"];
+  string pizza_id = 2 [(conform.field).reference = "pizza.Pizza"];
+}
+service Kitchen {
+  // With toppings or without.
+  rpc Bake(BakeRequest) returns (BakeResponse) {
+    option (conform.method).action = {
+      input: ["pizza.Pizza.TOSSED | pizza.Pizza.TOPPED", "oven.Oven.FREE"]
+      output: "Baking"
+      guard: "pizza.stretched < 3"
+      set: { field: "pizza.since" to: "event.time" }
+    };
+  }
+  rpc Ding(DingRequest) returns (DingResponse) {
+    option (conform.method).action = {
+      input: "Baking"
+      output: "Done"
+      set: { field: "pizza.since" to: "event.time" }
+    };
+  }
+  rpc TakeOut(TakeOutRequest) returns (TakeOutResponse) {
+    option (conform.method).action = {
+      input: "Done"
+      output: ["pizza.Pizza.OUT", "oven.Oven.FREE"]
+      set: { field: "oven.idle_since" to: "event.time" }
+    };
+  }
+  rpc Burn(BurnRequest) returns (BurnResponse) {
+    option (conform.method).action = {
+      input: "Done"
+      output: ["pizza.Pizza.BURNT", "oven.Oven.FREE"]
+      set: { field: "oven.idle_since" to: "event.time" }
+    };
+  }
+}
+message BakeRequest { string pizza_id = 1; string oven_id = 2; }     message BakeResponse {}
+message DingRequest { string pizza_id = 1; string oven_id = 2; }     message DingResponse {}
+message TakeOutRequest { string pizza_id = 1; string oven_id = 2; }  message TakeOutResponse {}
+message BurnRequest { string pizza_id = 1; string oven_id = 2; }     message BurnResponse {}

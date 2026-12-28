@@ -1,0 +1,15 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# Every accepted form, checked against good.proto as the old model.
+type {
+  name: "Job"
+  field { name: "cost" value: "old.cost * 100" }
+  field { name: "base" value: "-old.base + 2 * old.extra - 5" }
+  field { name: "extra" value: "(old.base + old.extra) * -3" }
+  field { name: "placed_at" value: "event.time" }
+  field { name: "lead" value: "old.lead" }
+}
+type {
+  name: "Worker"
+  field { name: "load" value: "old.load" }
+}

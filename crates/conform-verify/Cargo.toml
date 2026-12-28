@@ -1,0 +1,12 @@
+[package]
+name = "conform-verify"
+description = "Checks of conform models that need no proof: a search of small versions, and the structure of the net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+conform-core = { path = "../conform-core" }
+conform-proto = { path = "../conform-proto" }
+serde.workspace = true
+serde_json.workspace = true

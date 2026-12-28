@@ -1,0 +1,52 @@
+// `Touch` only sets a time that no rule reads, and still puts the thing at the end of the queue for `Serve`.
+syntax = "proto3";
+package queue;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message T {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    END = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message P {
+  enum State {
+    UNSPECIFIED = 0;
+    FRESH = 1;
+    USED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "T.A" set: { field: "t.since" to: "event.time" } };
+  }
+  rpc Touch(TouchRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "T.A"
+      output: "T.A"
+      set: { field: "t.since" to: "event.time" }
+    };
+  }
+  rpc Part(PartRequest) returns (Empty) {
+    option (conform.method).action = { output: "P.FRESH" };
+  }
+  rpc Serve(ServeRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: ["T.A", "P.FRESH"]
+      output: ["T.END", "P.USED"]
+    };
+  }
+}
+message Empty {}
+message MakeRequest { string t_id = 1; }
+message TouchRequest { string t_id = 1; }
+message PartRequest { string p_id = 1; }
+message ServeRequest { string t_id = 1; string p_id = 2; }

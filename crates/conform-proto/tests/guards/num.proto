@@ -1,0 +1,87 @@
+// Numeric guards and updates.
+syntax = "proto3";
+
+package num;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Acct {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    CLOSED = 2 [(conform.state).terminal = true];
+  }
+  option (buf.validate.message).cel = { id: "few" expression: "this.n <= 2" };
+  State state = 1;
+  int64 bal = 2 [(conform.field).decimal = 1];
+  int64 hold = 3 [(conform.field).decimal = 1];
+  int64 n = 4;
+}
+
+service Num {
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = {
+      output: "Acct.OPEN(a)"
+      set: { field: "a.bal" to: "request.start" }
+      set: { field: "a.hold" to: "0" }
+      set: { field: "a.n" to: "0" }
+    };
+  }
+  rpc Deposit(DepositRequest) returns (Done) {
+    option (conform.method).action = {
+      input: "Acct.OPEN(a)"
+      output: "Acct.OPEN(a)"
+      guard: "a.n < 2"
+      set: { field: "a.bal" to: "a.bal + request.k" }
+      set: { field: "a.n" to: "a.n + 1" }
+    };
+  }
+  rpc Hold(AcctRequest) returns (Done) {
+    option (conform.method).action = {
+      input: "Acct.OPEN(a)"
+      output: "Acct.OPEN(a)"
+      guard: "a.hold == 0 && a.bal >= 10"
+      set: { field: "a.hold" to: "a.hold + a.bal" }
+      set: { field: "a.bal" to: "a.bal - a.bal" }
+    };
+  }
+  rpc Swap(AcctRequest) returns (Done) {
+    option (conform.method).action = {
+      input: "Acct.OPEN(a)"
+      output: "Acct.OPEN(a)"
+      set: { field: "a.bal" to: "a.hold" }
+      set: { field: "a.hold" to: "a.bal" }
+    };
+  }
+  rpc Close(CloseRequest) returns (Done) {
+    option (conform.method).action = {
+      input: "Acct.OPEN(a)"
+      output: "Acct.CLOSED(a)"
+      guard: "a.n >= 1"
+    };
+  }
+}
+
+message OpenRequest {
+  int64 start = 1 [(conform.field).decimal = 1];
+}
+
+message OpenResponse {
+  string a_id = 1;
+}
+
+message DepositRequest {
+  string a_id = 1;
+  int64 k = 2 [(conform.field).decimal = 1];
+}
+
+message AcctRequest {
+  string a_id = 1;
+}
+
+message CloseRequest {
+  string a_id = 1;
+}
+
+message Done {}

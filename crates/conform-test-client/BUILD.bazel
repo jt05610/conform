@@ -1,0 +1,56 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+
+exports_files(["Cargo.toml"])
+
+rust_binary(
+    name = "generate",
+    srcs = ["build.rs"],
+    edition = "2021",
+    deps = ["@conform_crates//:tonic-prost-build"],
+)
+
+genrule(
+    name = "clients",
+    srcs = [
+        "//crates/conform-cli:test_data",
+        "//crates/conform-engine:test_data",
+        "//proto/conform:options.proto",
+        "//proto/conform:v1/history.proto",
+    ],
+    outs = [
+        "clients.rs",
+        "conform.rs",
+        "conform.v1.rs",
+        "notify.rs",
+        "timeout.v1.rs",
+        "todo.rs",
+    ],
+    cmd = "PROTOC=$(execpath //bazel:tools/protoc) OUT_DIR=$(RULEDIR) $(execpath :generate)",
+    tools = [
+        ":generate",
+        "//bazel:tools",
+        "//bazel:tools/protoc",
+    ],
+)
+
+rust_library(
+    name = "conform_test_client",
+    testonly = True,
+    srcs = [":clients"],
+    crate_name = "conform_test_client",
+    crate_root = "clients.rs",
+    edition = "2021",
+    tags = [
+        "no-clippy",
+        "no-rustfmt",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@conform_crates//:prost",
+        "@conform_crates//:prost-types",
+        "@conform_crates//:tonic",
+        "@conform_crates//:tonic-prost",
+    ],
+)
+
+alias(name = "conform-test-client", testonly = True, actual = ":conform_test_client", visibility = ["//visibility:public"])

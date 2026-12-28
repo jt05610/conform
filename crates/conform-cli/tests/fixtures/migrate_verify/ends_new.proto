@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package j;
+
+import "conform/options.proto";
+
+message Job {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    DONE = 2 [(conform.state).terminal = true];
+    CLOSED = 3;
+  }
+  State state = 1;
+}
+
+service J {
+  rpc Make(MakeRequest) returns (MakeResponse) {
+    option (conform.method).action = { output: "Job.OPEN" };
+  }
+  rpc Close(JobRequest) returns (Empty) {
+    option (conform.method).action = { input: "Job.OPEN" output: "Job.CLOSED" };
+  }
+  rpc Settle(JobRequest) returns (Empty) {
+    option (conform.method).action = { input: "Job.CLOSED" output: "Job.DONE" };
+  }
+  rpc Finish(JobRequest) returns (Empty) {
+    option (conform.method).action = { input: "Job.OPEN" output: "Job.DONE" };
+  }
+}
+
+message MakeRequest {}
+
+message MakeResponse {
+  string job_id = 1;
+}
+
+message JobRequest {
+  string job_id = 1;
+}
+
+message Empty {}

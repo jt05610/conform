@@ -1,0 +1,31 @@
+// The sending leaf: a sale emits `Sold`.
+syntax = "proto3";
+
+package sales.v1;
+
+import "conform/options.proto";
+
+message Sale {
+  enum State {
+    UNSPECIFIED = 0;
+    MADE = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Sold {
+  int64 amount = 1;
+}
+
+service Sales {
+  rpc Sell(SellRequest) returns (SellResponse) {
+    option (conform.method).action = { output: "Sale.MADE" emit: "sales.v1.Sold{amount: request.amount}" };
+  }
+}
+
+message SellRequest {
+  int64 amount = 1;
+}
+message SellResponse {
+  string sale_id = 1;
+}

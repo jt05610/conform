@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package mig.v1;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Bin {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    GONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 2;
+}
+
+message Item {
+  option (buf.validate.message).cel = { id: "qty_nonneg" expression: "this.qty >= 0" };
+  option (buf.validate.message).cel = { id: "held_small" expression: "this.held <= 100" };
+  option (buf.validate.message).cel = { id: "tag_set" expression: "this.tag >= 0" };
+  enum State {
+    UNSPECIFIED = 0;
+    NEW = 1;
+    PICKING = 2;
+    DONE = 3;
+    SHIPPED = 4 [(conform.state).terminal = true];
+    REMOVED = 5 [(conform.state).terminal = true];
+  }
+  State state = 7;
+  int64 qty = 2;
+  int64 reserved = 3;
+  int64 held = 5;
+  int64 tag = 6;
+  string bin_id = 8 [(conform.field).reference = "Bin"];
+}
+
+service Mig {
+  rpc AddBin(Empty) returns (AddBinResponse) {
+    option (conform.method).action = {
+      output: "Bin.READY"
+    };
+  }
+  rpc AddItem(AddReq) returns (AddItemResponse) {
+    option (conform.method).action = {
+      output: "Item.NEW"
+      set: { field: "item.bin_id" to: "request.bin_id" }
+      set: { field: "item.qty" to: "request.qty" }
+      set: { field: "item.reserved" to: "request.reserved" }
+      set: { field: "item.held" to: "0" }
+      set: { field: "item.tag" to: "10" }
+    };
+  }
+  rpc Pick(PickRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Item.NEW"
+      output: "Item.PICKING"
+    };
+  }
+  rpc Finish(FinishRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Item.PICKING"
+      output: "Item.DONE"
+    };
+  }
+  rpc Ship(ShipRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Item.DONE"
+      output: "Item.SHIPPED"
+    };
+  }
+  rpc Remove(RemoveRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Item.NEW"
+      output: "Item.REMOVED"
+    };
+  }
+  rpc RetireBin(RetireBinRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Bin.READY"
+      output: "Bin.GONE"
+    };
+  }
+}
+
+message Empty {}
+
+message AddBinResponse {
+  string bin_id = 1;
+}
+
+message AddReq {
+  string bin_id = 9 [(conform.field).reference = "Bin"];
+  string key = 1;
+  int64 qty = 2;
+  int64 reserved = 3;
+}
+
+message AddItemResponse {
+  string item_id = 1;
+}
+
+message PickRequest {
+  string item_id = 1;
+}
+
+message FinishRequest {
+  string item_id = 1;
+}
+
+message ShipRequest {
+  string item_id = 1;
+}
+
+message RemoveRequest {
+  string item_id = 1;
+}
+
+message RetireBinRequest {
+  string bin_id = 1;
+}

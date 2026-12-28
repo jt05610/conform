@@ -1,0 +1,29 @@
+// Ann has pizza for dinner.
+syntax = "proto3";
+
+package dinner;
+
+import "conform/options.proto";
+
+message Person {
+  enum State {
+    UNSPECIFIED = 0;
+    HUNGRY = 1;
+    FULL = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Dinner {
+  rpc GetHungry(GetHungryRequest) returns (GetHungryResponse) {
+    option (conform.method).action = { output: "Person.HUNGRY" };
+  }
+  rpc HavePizzaForDinner(HavePizzaForDinnerRequest) returns (HavePizzaForDinnerResponse) {
+    option (conform.method).action = { input: "Person.HUNGRY" output: "Person.FULL" };
+  }
+}
+
+message GetHungryRequest { string person_id = 1; }
+message GetHungryResponse {}
+message HavePizzaForDinnerRequest { string person_id = 1; }
+message HavePizzaForDinnerResponse {}

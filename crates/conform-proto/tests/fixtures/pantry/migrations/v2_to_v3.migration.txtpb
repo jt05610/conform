@@ -1,0 +1,4 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# v2_to_v3.migration: nothing to say; every v2 state
+# exists in v3 and the new `expired` state starts empty.

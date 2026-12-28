@@ -1,0 +1,53 @@
+// A customer orders, waits and eats.
+syntax = "proto3";
+
+package shop;
+
+import "conform/options.proto";
+
+message Customer {
+  enum State {
+    UNSPECIFIED = 0;
+    WAITING = 1;
+    FED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Meal {
+  enum State {
+    UNSPECIFIED = 0;
+    HOT = 1;
+    EATEN = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Ordered {
+  string customer_id = 1 [(conform.field).reference = "Customer"];
+}
+
+service Shop {
+  rpc Order(OrderRequest) returns (OrderResponse) {
+    option (conform.method).action = {
+      output: "Customer.WAITING"
+      emit: "shop.Ordered{customer_id: request.customer_id}"
+    };
+  }
+  rpc Plate(PlateRequest) returns (PlateResponse) {
+    option (conform.method).action = { output: "Meal.HOT" };
+  }
+  rpc Eat(EatRequest) returns (EatResponse) {
+    option (conform.method).action = {
+      input: ["Customer.WAITING", "Meal.HOT"]
+      output: ["Customer.FED", "Meal.EATEN"]
+    };
+  }
+}
+
+message OrderRequest { string customer_id = 1; }
+message OrderResponse {}
+message PlateRequest {}
+message PlateResponse { string meal_id = 1; }
+message EatRequest { string customer_id = 1; string meal_id = 2; }
+message EatResponse {}

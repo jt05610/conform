@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package shop.v1;
+
+import "billing.proto";
+import "conform/options.proto";
+import "fulfilment.proto";
+import "orders.proto";
+import "shipments.proto";
+
+option (conform.file).channel = {
+  from: "fulfilment.v1.ShipmentSent"
+  to: "billing.v1.Billing.Raise"
+};
+
+service Shop {
+  rpc PlaceOrder(orders.v1.PlaceRequest) returns (orders.v1.PlaceResponse) {
+    option (conform.method).forward = "fulfilment.v1.Fulfilment.PlaceOrder";
+  }
+  rpc Dispatch(shipments.v1.DispatchRequest) returns (shipments.v1.DispatchResponse) {
+    option (conform.method).forward = "fulfilment.v1.Fulfilment.Dispatch";
+  }
+  rpc Pay(billing.v1.PayRequest) returns (billing.v1.PayResponse) {
+    option (conform.method).forward = "billing.v1.Billing.Pay";
+  }
+}
+
+message InvoicePaid {
+  option (conform.message).from = "billing.v1.InvoicePaid";
+  string invoice_id = 1;
+}

@@ -1,0 +1,282 @@
+// The shopping list model, with protobuf payloads and quantities.
+syntax = "proto3";
+
+package shop.v1;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Household {
+  enum State {
+    UNSPECIFIED = 0;
+    ACTIVE = 1;
+    CLOSED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  bool provisioned = 2;
+}
+
+message Food {
+  enum State {
+    UNSPECIFIED = 0;
+    ACTIVE = 1;
+    CLOSED = 2 [(conform.state).terminal = true];
+  }
+  State state = 2;
+  // Whether the food has an unchecked line. There is at most one, so that a repeat add merges, and a
+  // re-add after a check-off is a new line.
+  bool open = 1;
+}
+
+message ShoppingList {
+  enum State {
+    UNSPECIFIED = 0;
+    ACTIVE = 1;
+    CLOSED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string household_id = 2 [(conform.field).reference = "Household"];
+  // How many of its items are not removed.
+  int64 items = 3;
+}
+
+message ShoppingItem {
+  option (buf.validate.message).cel = { id: "positive_quantity" expression: "this.quantity > 0" };
+  enum State {
+    UNSPECIFIED = 0;
+    UNCHECKED = 1;
+    CHECKED = 2;
+    REMOVED = 3 [(conform.state).terminal = true];
+  }
+  State state = 3;
+  int64 quantity = 1;
+  string list_id = 4 [(conform.field).reference = "ShoppingList"];
+  string food_id = 5 [(conform.field).reference = "Food"];
+}
+
+message Purchase {
+  enum State {
+    UNSPECIFIED = 0;
+    RECORDED = 1;
+    CLOSED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string food_id = 2 [(conform.field).reference = "Food"];
+}
+
+service ShoppingListCommands {
+  rpc RegisterHousehold(RegisterHouseholdRequest) returns (RegisterHouseholdResponse) {
+    option (conform.method).action = {
+      output: "Household.ACTIVE"
+      set: { field: "household.provisioned" to: "false" }
+    };
+  }
+  rpc RegisterFood(RegisterFoodRequest) returns (RegisterFoodResponse) {
+    option (conform.method).action = {
+      output: "Food.ACTIVE"
+      set: { field: "food.open" to: "false" }
+    };
+  }
+  rpc ProvisionList(ProvisionListRequest) returns (ProvisionListResponse) {
+    option (conform.method).action = {
+      input: "Household.ACTIVE"
+      output: ["Household.ACTIVE", "ShoppingList.ACTIVE(list)"]
+      guard: "!household.provisioned"
+      set: { field: "household.provisioned" to: "true" }
+      set: { field: "list.household_id" to: "household.id" }
+      set: { field: "list.items" to: "0" }
+    };
+  }
+  rpc AddNewLine(AddNewLineRequest) returns (AddNewLineResponse) {
+    option (conform.method).action = {
+      input: ["ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      output: ["ShoppingList.ACTIVE(list)", "Food.ACTIVE", "ShoppingItem.UNCHECKED(item)"]
+      guard: "request.quantity > 0 && !food.open"
+      set: { field: "item.quantity" to: "request.quantity" }
+      set: { field: "item.list_id" to: "list.id" }
+      set: { field: "item.food_id" to: "food.id" }
+      set: { field: "list.items" to: "list.items + 1" }
+      set: { field: "food.open" to: "true" }
+    };
+  }
+  rpc MergeIntoLine(MergeIntoLineRequest) returns (MergeIntoLineResponse) {
+    option (conform.method).action = {
+      input: ["ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      output: ["ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      guard: "food.open"
+    };
+  }
+  rpc CheckItem(CheckItemRequest) returns (CheckItemResponse) {
+    option (conform.method).action = {
+      input: ["ShoppingItem.UNCHECKED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      output: ["ShoppingItem.CHECKED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE", "Purchase.RECORDED"]
+      guard: "item.list_id == list.id && item.food_id == food.id"
+      set: { field: "food.open" to: "false" }
+      set: { field: "purchase.food_id" to: "food.id" }
+    };
+  }
+  rpc UncheckItem(UncheckItemRequest) returns (UncheckItemResponse) {
+    option (conform.method).action = {
+      input: ["ShoppingItem.CHECKED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      output: ["ShoppingItem.UNCHECKED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      guard: "item.list_id == list.id && item.food_id == food.id && !food.open"
+      set: { field: "food.open" to: "true" }
+    };
+  }
+  rpc UncheckIntoOpenLine(UncheckIntoOpenLineRequest) returns (UncheckIntoOpenLineResponse) {
+    option (conform.method).action = {
+      input: ["ShoppingItem.CHECKED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      output: ["ShoppingItem.REMOVED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      guard: "item.list_id == list.id && item.food_id == food.id && food.open"
+      set: { field: "list.items" to: "list.items - 1" }
+    };
+  }
+  rpc RemoveUncheckedItem(RemoveUncheckedItemRequest) returns (RemoveUncheckedItemResponse) {
+    option (conform.method).action = {
+      input: ["ShoppingItem.UNCHECKED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      output: ["ShoppingItem.REMOVED(item)", "ShoppingList.ACTIVE(list)", "Food.ACTIVE"]
+      guard: "item.list_id == list.id && item.food_id == food.id"
+      set: { field: "list.items" to: "list.items - 1" }
+      set: { field: "food.open" to: "false" }
+    };
+  }
+  rpc RemoveCheckedItem(RemoveCheckedItemRequest) returns (RemoveCheckedItemResponse) {
+    option (conform.method).action = {
+      input: ["ShoppingItem.CHECKED(item)", "ShoppingList.ACTIVE(list)"]
+      output: ["ShoppingItem.REMOVED(item)", "ShoppingList.ACTIVE(list)"]
+      guard: "item.list_id == list.id"
+      set: { field: "list.items" to: "list.items - 1" }
+    };
+  }
+  rpc CloseShoppingList(CloseShoppingListRequest) returns (CloseShoppingListResponse) {
+    option (conform.method).action = {
+      input: "ShoppingList.ACTIVE(list)"
+      output: "ShoppingList.CLOSED(list)"
+      guard: "list.items == 0"
+    };
+  }
+  rpc CloseFood(CloseFoodRequest) returns (CloseFoodResponse) {
+    option (conform.method).action = {
+      input: "Food.ACTIVE"
+      output: "Food.CLOSED"
+      guard: "!food.open"
+    };
+  }
+  rpc CloseHousehold(CloseHouseholdRequest) returns (CloseHouseholdResponse) {
+    option (conform.method).action = {
+      input: ["Household.ACTIVE", "ShoppingList.CLOSED(list)"]
+      output: ["Household.CLOSED", "ShoppingList.CLOSED(list)"]
+      guard: "list.household_id == household.id"
+    };
+  }
+  rpc ClosePurchase(ClosePurchaseRequest) returns (ClosePurchaseResponse) {
+    option (conform.method).action = {
+      input: "Purchase.RECORDED"
+      output: "Purchase.CLOSED"
+    };
+  }
+}
+
+message RegisterHouseholdRequest {}
+
+message RegisterHouseholdResponse {
+  string household_id = 1;
+}
+
+message RegisterFoodRequest {}
+
+message RegisterFoodResponse {
+  string food_id = 1;
+}
+
+message ProvisionListRequest {
+  string household_id = 1;
+}
+
+message ProvisionListResponse {
+  string list_id = 1;
+}
+
+message AddNewLineRequest {
+  int64 quantity = 1;
+  string note = 2;
+  string list_id = 3;
+  string food_id = 4;
+}
+
+message AddNewLineResponse {
+  string item_id = 1;
+}
+
+message MergeIntoLineRequest {
+  string list_id = 1;
+  string food_id = 2;
+}
+
+message MergeIntoLineResponse {}
+
+message CheckItemRequest {
+  string item_id = 1;
+  string list_id = 2;
+  string food_id = 3;
+}
+
+message CheckItemResponse {
+  string purchase_id = 1;
+}
+
+message UncheckItemRequest {
+  string item_id = 1;
+  string list_id = 2;
+  string food_id = 3;
+}
+
+message UncheckItemResponse {}
+
+message UncheckIntoOpenLineRequest {
+  string item_id = 1;
+  string list_id = 2;
+  string food_id = 3;
+}
+
+message UncheckIntoOpenLineResponse {}
+
+message RemoveUncheckedItemRequest {
+  string item_id = 1;
+  string list_id = 2;
+  string food_id = 3;
+}
+
+message RemoveUncheckedItemResponse {}
+
+message RemoveCheckedItemRequest {
+  string item_id = 1;
+  string list_id = 2;
+}
+
+message RemoveCheckedItemResponse {}
+
+message CloseShoppingListRequest {
+  string list_id = 1;
+}
+
+message CloseShoppingListResponse {}
+
+message CloseFoodRequest {
+  string food_id = 1;
+}
+
+message CloseFoodResponse {}
+
+message CloseHouseholdRequest {
+  string household_id = 1;
+  string list_id = 2;
+}
+
+message CloseHouseholdResponse {}
+
+message ClosePurchaseRequest {
+  string purchase_id = 1;
+}
+
+message ClosePurchaseResponse {}

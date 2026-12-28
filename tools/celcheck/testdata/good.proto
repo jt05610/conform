@@ -1,0 +1,83 @@
+// Every CEL form celcheck accepts; each expression must type-check with no error.
+syntax = "proto3";
+
+package jobs;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+message Job {
+  enum State {
+    UNSPECIFIED = 0;
+    QUEUED = 1 [(conform.state).leave_by = "this.placed_at + this.lead - duration(\"90m\")"];
+    RUNNING = 2;
+    DONE = 3 [(conform.state).terminal = true];
+  }
+  option (conform.message).invariant = "this.state != Job.State.DONE || this.cost > 0";
+  option (conform.message).invariant = "!(this.cost < 0 && this.urgent)";
+  option (buf.validate.message).cel = { id: "cost_split" message: "" expression: "this.cost == this.base + this.extra" };
+  option (buf.validate.message).cel_expression = "!(this.state == jobs.Job.State.DONE) || this.cost >= 0";
+  State state = 1;
+  int64 cost = 2 [(conform.field).decimal = 2];
+  int64 base = 3 [(conform.field).decimal = 2];
+  int64 extra = 4 [(conform.field).decimal = 2];
+  string label = 5;
+  string owner_id = 6 [(conform.field).reference = "jobs.Worker"];
+  google.protobuf.Timestamp placed_at = 7;
+  google.protobuf.Duration lead = 8;
+  bool urgent = 9;
+}
+
+message Worker {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+  }
+  State state = 1;
+  int32 load = 2;
+}
+
+// Sent by Assign and brought back to it by a channel.
+message JobAssigned {
+  string job_id = 1;
+  int64 budget = 2 [(conform.field).decimal = 2];
+}
+
+option (conform.file).channel = {
+  from: "jobs.JobAssigned"
+  to: "jobs.Jobs.Assign"
+  leave_by: "event.time + duration(\"24h\")"
+  on_leave_by: "jobs.Jobs.Assign"
+};
+
+service Jobs {
+  rpc Assign(AssignRequest) returns (AssignResponse) {
+    option (conform.method).action = {
+      input: ["Job.QUEUED", "Worker.IDLE", "Worker.IDLE(helper)"]
+      output: ["Job.RUNNING", "Worker.IDLE", "Worker.IDLE(helper)"]
+      guard: "worker.load < 10 && -job.cost <= request.budget - 1"
+      guard: "job.state == Job.State.QUEUED"
+      guard: "job.owner_id == worker.id"
+      guard: "!job.urgent"
+      set: { field: "job.cost" to: "request.budget + job.base" }
+      set: { field: "job.owner_id" to: "request.owner_id" }
+      set: { field: "job.placed_at" to: "event.time" }
+      set: { field: "job.lead" to: "request.lead + duration(\"24h\")" }
+      set: { field: "worker.load" to: "worker.load + 1" }
+      emit: "jobs.JobAssigned{job_id: request.job_id, budget: job.cost + request.budget}"
+    };
+  }
+}
+
+message AssignRequest {
+  string job_id = 1;
+  string worker_id = 2;
+  int64 budget = 3 [(conform.field).decimal = 2];
+  string helper_id = 4;
+  string owner_id = 5 [(conform.field).reference = "jobs.Worker"];
+  google.protobuf.Duration lead = 6;
+}
+
+message AssignResponse {}

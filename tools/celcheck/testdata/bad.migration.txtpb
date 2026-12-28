@@ -1,0 +1,20 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# One rejected form per entry, checked against good.proto as the old model.
+type {
+  name: "Job"
+  field { name: "cost" value: "old.cost * old.base" }
+  field { name: "cost" value: "old.cost / 2" }
+  field { name: "cost" value: "old.label" }
+  field { name: "cost" value: "old.cost > 0" }
+  field { name: "cost" value: "old.nope" }
+  field { name: "cost" value: "2 * 3" }
+  field { name: "cost" value: "old.state" }
+  field { name: "placed_at" value: "event.time + old.lead" }
+  field { name: "lead" value: "duration('1h')" }
+}
+# Not a type of the old model: no entry (the Rust front end reports it).
+type {
+  name: "Missing"
+  field { name: "x" value: "anything" }
+}

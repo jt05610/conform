@@ -1,0 +1,196 @@
+// Inventory lifecycle with stock quantities.
+syntax = "proto3";
+
+package inventory;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Food {
+  enum State {
+    UNSPECIFIED = 0;
+    ACTIVE = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Recipe {
+  enum State {
+    UNSPECIFIED = 0;
+    ACTIVE = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string food_id = 2 [(conform.field).reference = "Food"];
+}
+
+message StockLot {
+  option (buf.validate.message).cel = { id: "lot_never_negative" expression: "this.remaining >= 0" };
+  option (buf.validate.message).cel = { id: "lot_within_original" expression: "this.remaining <= this.original" };
+  // Conservation: every unit that entered the lot is still there or was consumed.
+  option (buf.validate.message).cel = { id: "lot_conserved" expression: "this.original == this.remaining + this.consumed" };
+  enum State {
+    UNSPECIFIED = 0;
+    AVAILABLE = 1;
+    DEPLETED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 original = 2 [(conform.field).decimal = 6];
+  int64 remaining = 3 [(conform.field).decimal = 6];
+  int64 consumed = 4 [(conform.field).decimal = 6];
+  string food_id = 5 [(conform.field).reference = "Food"];
+}
+
+message Meal {
+  enum State {
+    UNSPECIFIED = 0;
+    PREPARING = 1;
+    COOKED = 2 [(conform.state).terminal = true];
+    ABANDONED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string recipe_id = 2 [(conform.field).reference = "Recipe"];
+  bool used = 3;
+}
+
+service InventoryCommands {
+  rpc RegisterFood(RegisterFoodRequest) returns (RegisterFoodResponse) {
+    option (conform.method).action = {
+      output: "Food.ACTIVE"
+    };
+  }
+  rpc RegisterRecipe(RegisterRecipeRequest) returns (RegisterRecipeResponse) {
+    option (conform.method).action = {
+      input: "Food.ACTIVE"
+      output: ["Food.ACTIVE", "Recipe.ACTIVE"]
+      set: { field: "recipe.food_id" to: "food.id" }
+    };
+  }
+  rpc ReceiveStock(ReceiveStockRequest) returns (ReceiveStockResponse) {
+    option (conform.method).action = {
+      input: "Food.ACTIVE"
+      output: ["Food.ACTIVE", "StockLot.AVAILABLE(lot)"]
+      guard: "request.quantity > 0"
+      set: { field: "lot.food_id" to: "food.id" }
+      set: { field: "lot.original" to: "request.quantity" }
+      set: { field: "lot.remaining" to: "request.quantity" }
+      set: { field: "lot.consumed" to: "0" }
+    };
+  }
+  rpc BeginCook(BeginCookRequest) returns (BeginCookResponse) {
+    option (conform.method).action = {
+      input: "Recipe.ACTIVE"
+      output: ["Recipe.ACTIVE", "Meal.PREPARING"]
+      set: { field: "meal.recipe_id" to: "recipe.id" }
+      set: { field: "meal.used" to: "false" }
+    };
+  }
+  rpc ConsumePartial(ConsumePartialRequest) returns (ConsumePartialResponse) {
+    option (conform.method).action = {
+      input: ["Meal.PREPARING", "Recipe.ACTIVE", "Food.ACTIVE", "StockLot.AVAILABLE(lot)"]
+      output: ["Meal.PREPARING", "Recipe.ACTIVE", "Food.ACTIVE", "StockLot.AVAILABLE(lot)"]
+      guard: "meal.recipe_id == recipe.id && recipe.food_id == food.id && lot.food_id == food.id && request.quantity > 0 && lot.remaining > request.quantity"
+      set: { field: "lot.remaining" to: "lot.remaining - request.quantity" }
+      set: { field: "lot.consumed" to: "lot.consumed + request.quantity" }
+      set: { field: "meal.used" to: "true" }
+    };
+  }
+  rpc ConsumeFinal(ConsumeFinalRequest) returns (ConsumeFinalResponse) {
+    option (conform.method).action = {
+      input: ["Meal.PREPARING", "Recipe.ACTIVE", "Food.ACTIVE", "StockLot.AVAILABLE(lot)"]
+      output: ["Meal.PREPARING", "Recipe.ACTIVE", "Food.ACTIVE", "StockLot.DEPLETED(lot)"]
+      guard: "meal.recipe_id == recipe.id && recipe.food_id == food.id && lot.food_id == food.id && request.quantity > 0 && lot.remaining == request.quantity"
+      set: { field: "lot.remaining" to: "lot.remaining - request.quantity" }
+      set: { field: "lot.consumed" to: "lot.consumed + request.quantity" }
+      set: { field: "meal.used" to: "true" }
+    };
+  }
+  rpc FinishCook(FinishCookRequest) returns (FinishCookResponse) {
+    option (conform.method).action = {
+      input: "Meal.PREPARING"
+      output: "Meal.COOKED"
+      guard: "meal.used"
+    };
+  }
+  rpc AbandonCook(AbandonCookRequest) returns (AbandonCookResponse) {
+    option (conform.method).action = {
+      input: "Meal.PREPARING"
+      output: "Meal.ABANDONED"
+      guard: "!meal.used"
+    };
+  }
+  rpc DiscardLot(DiscardLotRequest) returns (DiscardLotResponse) {
+    option (conform.method).action = {
+      input: "StockLot.AVAILABLE(lot)"
+      output: "StockLot.DEPLETED(lot)"
+    };
+  }
+}
+
+message RegisterFoodRequest {}
+
+message RegisterFoodResponse {
+  string food_id = 1;
+}
+
+message RegisterRecipeRequest {
+  string food_id = 1;
+}
+
+message RegisterRecipeResponse {
+  string recipe_id = 1;
+}
+
+message ReceiveStockRequest {
+  string food_id = 1;
+  int64 quantity = 2 [(conform.field).decimal = 6];
+}
+
+message ReceiveStockResponse {
+  string lot_id = 1;
+}
+
+message BeginCookRequest {
+  string recipe_id = 1;
+}
+
+message BeginCookResponse {
+  string meal_id = 1;
+}
+
+message ConsumePartialRequest {
+  string meal_id = 1;
+  string recipe_id = 2;
+  string lot_id = 3;
+  string food_id = 5;
+  int64 quantity = 4 [(conform.field).decimal = 6];
+}
+
+message ConsumePartialResponse {}
+
+message ConsumeFinalRequest {
+  string meal_id = 1;
+  string recipe_id = 2;
+  string lot_id = 3;
+  string food_id = 5;
+  int64 quantity = 4 [(conform.field).decimal = 6];
+}
+
+message ConsumeFinalResponse {}
+
+message FinishCookRequest {
+  string meal_id = 1;
+}
+
+message FinishCookResponse {}
+
+message AbandonCookRequest {
+  string meal_id = 1;
+}
+
+message AbandonCookResponse {}
+
+message DiscardLotRequest {
+  string lot_id = 1;
+}
+
+message DiscardLotResponse {}

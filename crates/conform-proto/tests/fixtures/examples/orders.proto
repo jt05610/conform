@@ -1,0 +1,113 @@
+// An order and its items: the order ships when each of its items has.
+syntax = "proto3";
+
+package order;
+
+import "conform/options.proto";
+
+message Order {
+  enum State {
+    UNSPECIFIED = 0;
+    CREATED = 1;
+    PAID = 2;
+    SHIPPED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  // How many of its items have not shipped.
+  int64 open = 2;
+}
+
+message Item {
+  enum State {
+    UNSPECIFIED = 0;
+    CREATED = 1;
+    PACKED = 2;
+    SHIPPED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string order_id = 2 [(conform.field).reference = "Order"];
+}
+
+service OrderCommands {
+  rpc CreateOrder(CreateOrderRequest) returns (CreateOrderResponse) {
+    option (conform.method).action = {
+      output: "Order.CREATED"
+      set: { field: "order.open" to: "0" }
+    };
+  }
+  rpc AddItem(AddItemRequest) returns (AddItemResponse) {
+    option (conform.method).action = {
+      input: "Order.CREATED"
+      output: ["Order.CREATED", "Item.CREATED"]
+      set: { field: "order.open" to: "order.open + 1" }
+      set: { field: "item.order_id" to: "order.id" }
+    };
+  }
+  rpc PayOrder(PayOrderRequest) returns (PayOrderResponse) {
+    option (conform.method).action = {
+      input: "Order.CREATED"
+      output: "Order.PAID"
+      guard: "order.open > 0"
+    };
+  }
+  rpc PackItem(PackItemRequest) returns (PackItemResponse) {
+    option (conform.method).action = {
+      input: "Item.CREATED"
+      output: "Item.PACKED"
+    };
+  }
+  rpc ShipItem(ShipItemRequest) returns (ShipItemResponse) {
+    option (conform.method).action = {
+      input: ["Order.PAID", "Item.PACKED"]
+      output: ["Order.PAID", "Item.SHIPPED"]
+      guard: "item.order_id == order.id"
+      set: { field: "order.open" to: "order.open - 1" }
+    };
+  }
+  rpc ShipOrder(ShipOrderRequest) returns (ShipOrderResponse) {
+    option (conform.method).action = {
+      input: "Order.PAID"
+      output: "Order.SHIPPED"
+      guard: "order.open == 0"
+    };
+  }
+}
+
+message CreateOrderRequest {}
+
+message CreateOrderResponse {
+  string order_id = 1;
+}
+
+message AddItemRequest {
+  string order_id = 1;
+}
+
+message AddItemResponse {
+  string item_id = 1;
+}
+
+message PayOrderRequest {
+  string order_id = 1;
+}
+
+message PayOrderResponse {}
+
+message PackItemRequest {
+  string item_id = 1;
+}
+
+message PackItemResponse {}
+
+message ShipItemRequest {
+  string order_id = 1;
+  string item_id = 2;
+}
+
+message ShipItemResponse {}
+
+message ShipOrderRequest {
+  string order_id = 1;
+}
+
+message ShipOrderResponse {}

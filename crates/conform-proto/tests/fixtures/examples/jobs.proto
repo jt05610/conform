@@ -1,0 +1,119 @@
+// Job scheduler: a claim says which reusable worker runs a job.
+syntax = "proto3";
+
+package job;
+
+import "conform/options.proto";
+
+message Job {
+  enum State {
+    UNSPECIFIED = 0;
+    QUEUED = 1;
+    RUNNING = 2;
+    FINISHED = 3 [(conform.state).terminal = true];
+    CANCELLED = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Worker {
+  enum State {
+    UNSPECIFIED = 0;
+    AVAILABLE = 1;
+    BUSY = 2;
+    RETIRED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Claim {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    CLOSED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string job_id = 2 [(conform.field).reference = "Job"];
+  string worker_id = 3 [(conform.field).reference = "Worker"];
+}
+
+service JobCommands {
+  rpc SubmitJob(SubmitJobRequest) returns (SubmitJobResponse) {
+    option (conform.method).action = {
+      output: "Job.QUEUED"
+    };
+  }
+  rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse) {
+    option (conform.method).action = {
+      output: "Worker.AVAILABLE"
+    };
+  }
+  rpc ClaimJob(ClaimJobRequest) returns (ClaimJobResponse) {
+    option (conform.method).action = {
+      input: ["Job.QUEUED", "Worker.AVAILABLE"]
+      output: ["Job.RUNNING", "Worker.BUSY", "Claim.OPEN"]
+      set: { field: "claim.job_id" to: "job.id" }
+      set: { field: "claim.worker_id" to: "worker.id" }
+    };
+  }
+  rpc FinishJob(FinishJobRequest) returns (FinishJobResponse) {
+    option (conform.method).action = {
+      input: ["Claim.OPEN", "Job.RUNNING", "Worker.BUSY"]
+      output: ["Claim.CLOSED", "Job.FINISHED", "Worker.AVAILABLE"]
+      guard: "claim.job_id == job.id && claim.worker_id == worker.id"
+    };
+  }
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse) {
+    option (conform.method).action = {
+      input: "Job.QUEUED"
+      output: "Job.CANCELLED"
+    };
+  }
+  rpc RetireWorker(RetireWorkerRequest) returns (RetireWorkerResponse) {
+    option (conform.method).action = {
+      input: "Worker.AVAILABLE(w)"
+      output: "Worker.RETIRED(w)"
+    };
+  }
+}
+
+message SubmitJobRequest {}
+
+message SubmitJobResponse {
+  string job_id = 1;
+}
+
+message RegisterWorkerRequest {}
+
+message RegisterWorkerResponse {
+  string worker_id = 1;
+}
+
+message ClaimJobRequest {
+  string job_id = 1;
+  string worker_id = 2;
+}
+
+message ClaimJobResponse {
+  string claim_id = 1;
+}
+
+message FinishJobRequest {
+  string claim_id = 1;
+  string job_id = 2;
+  string worker_id = 3;
+}
+
+message FinishJobResponse {}
+
+message CancelJobRequest {
+  string job_id = 1;
+}
+
+message CancelJobResponse {}
+
+message RetireWorkerRequest {
+  string w_id = 1;
+}
+
+message RetireWorkerResponse {}

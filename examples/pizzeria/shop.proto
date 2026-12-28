@@ -1,0 +1,75 @@
+// A customer orders, waits and eats. Neither waits for ever.
+syntax = "proto3";
+
+package shop;
+
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message Customer {
+  enum State {
+    UNSPECIFIED = 0;
+    WAITING = 1 [(conform.state) = {
+      leave_by: "this.since + duration('30m')"
+      on_leave_by: "Shop.Leave"
+    }];
+    FED = 2 [(conform.state).terminal = true];
+    GONE = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message Meal {
+  enum State {
+    UNSPECIFIED = 0;
+    HOT = 1 [(conform.state) = {
+      leave_by: "this.since + duration('20m')"
+      on_leave_by: "Shop.ThrowAway"
+    }];
+    EATEN = 2 [(conform.state).terminal = true];
+    COLD = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message Ordered {
+  string customer_id = 1 [(conform.field).reference = "Customer"];
+}
+
+service Shop {
+  rpc Order(OrderRequest) returns (OrderResponse) {
+    option (conform.method).action = {
+      output: "Customer.WAITING"
+      set: { field: "customer.since" to: "event.time" }
+      emit: "shop.Ordered{customer_id: request.customer_id}"
+    };
+  }
+  rpc Plate(PlateRequest) returns (PlateResponse) {
+    option (conform.method).action = { output: "Meal.HOT" set: { field: "meal.since" to: "event.time" } };
+  }
+  rpc Leave(LeaveRequest) returns (LeaveResponse) {
+    option (conform.method).action = { input: "Customer.WAITING" output: "Customer.GONE" };
+  }
+  rpc ThrowAway(ThrowAwayRequest) returns (ThrowAwayResponse) {
+    option (conform.method).action = { input: "Meal.HOT" output: "Meal.COLD" };
+  }
+  rpc Eat(EatRequest) returns (EatResponse) {
+    option (conform.method).action = {
+      input: ["Customer.WAITING", "Meal.HOT"]
+      output: ["Customer.FED", "Meal.EATEN"]
+    };
+  }
+}
+
+message OrderRequest { string customer_id = 1; }
+message OrderResponse {}
+message PlateRequest {}
+message PlateResponse { string meal_id = 1; }
+message LeaveRequest { string customer_id = 1; }
+message LeaveResponse {}
+message ThrowAwayRequest { string meal_id = 1; }
+message ThrowAwayResponse {}
+message EatRequest { string customer_id = 1; string meal_id = 2; }
+message EatResponse {}

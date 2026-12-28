@@ -1,0 +1,191 @@
+// Nobody waits for the deadlines yet when their times are set, but a caller of `Add` can wait for a while. So there is
+// time for the twelve steps before `Lapse`.
+syntax = "proto3";
+package apart;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message X {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+    X1 = 2 [(conform.state) = {
+      leave_by: "this.since + duration('1h')"
+      on_leave_by: "Steps.FireX"
+    }];
+    X2 = 3;
+    X3 = 4;
+    X4 = 5;
+    X5 = 6;
+    X6 = 7;
+    X7 = 8;
+    X8 = 9;
+    X9 = 10;
+    X10 = 11;
+    X11 = 12;
+    X12 = 13;
+    X13 = 14;
+    X14 = 15;
+    END = 16 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message Y {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+    Y1 = 2 [(conform.state) = {
+      leave_by: "this.since + duration('1h')"
+      on_leave_by: "Steps.Lapse"
+    }];
+    Y2 = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+  string x_id = 3 [(conform.field).reference = "X"];
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "X.IDLE" set: { field: "x.since" to: "event.time" } };
+  }
+  rpc Add(AddRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "X.IDLE"
+      output: ["Y.IDLE", "X.X1"]
+      set: { field: "y.since" to: "event.time" }
+      set: { field: "y.x_id" to: "request.x_id" }
+    };
+  }
+  rpc SetY(SetYRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "Y.IDLE"
+      output: "Y.Y1"
+    };
+  }
+  rpc FireX(FireXRequest) returns (Empty) {
+    option (conform.method).action = { input: "X.X1" output: "X.X2" };
+  }
+  rpc Lapse(LapseRequest) returns (Empty) {
+    option (conform.method).action = { input: "Y.Y1" output: "Y.Y2" };
+  }
+  rpc Close(CloseRequest) returns (Empty) {
+    option (conform.method).action = { input: "Y.Y2" output: "Y.END" };
+  }
+  rpc Go2(Go2Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X2"
+      output: "X.X3"
+    };
+  }
+  rpc Go3(Go3Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X3"
+      output: "X.X4"
+    };
+  }
+  rpc Go4(Go4Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X4"
+      output: "X.X5"
+    };
+  }
+  rpc Go5(Go5Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X5"
+      output: "X.X6"
+    };
+  }
+  rpc Go6(Go6Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X6"
+      output: "X.X7"
+    };
+  }
+  rpc Go7(Go7Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X7"
+      output: "X.X8"
+    };
+  }
+  rpc Go8(Go8Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X8"
+      output: "X.X9"
+    };
+  }
+  rpc Go9(Go9Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X9"
+      output: "X.X10"
+    };
+  }
+  rpc Go10(Go10Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X10"
+      output: "X.X11"
+    };
+  }
+  rpc Go11(Go11Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X11"
+      output: "X.X12"
+    };
+  }
+  rpc Go12(Go12Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X12"
+      output: "X.X13"
+    };
+  }
+  rpc Go13(Go13Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.X13"
+      output: "X.X14"
+    };
+  }
+  rpc Win(WinRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: ["X.X14", "Y.Y1"]
+      output: ["X.END", "Y.END"]
+      guard: "y.x_id == x.id"
+    };
+  }
+}
+message Empty {}
+message MakeRequest { string x_id = 1; }
+message AddRequest { string y_id = 1; string x_id = 2; }
+message SetYRequest { string y_id = 1; }
+message FireXRequest { string x_id = 1; }
+message LapseRequest { string y_id = 1; }
+message CloseRequest { string y_id = 1; }
+message Go2Request { string x_id = 1; }
+message Go3Request { string x_id = 1; }
+message Go4Request { string x_id = 1; }
+message Go5Request { string x_id = 1; }
+message Go6Request { string x_id = 1; }
+message Go7Request { string x_id = 1; }
+message Go8Request { string x_id = 1; }
+message Go9Request { string x_id = 1; }
+message Go10Request { string x_id = 1; }
+message Go11Request { string x_id = 1; }
+message Go12Request { string x_id = 1; }
+message Go13Request { string x_id = 1; }
+message WinRequest { string x_id = 1; string y_id = 2; }

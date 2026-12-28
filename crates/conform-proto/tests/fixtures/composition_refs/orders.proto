@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package orders.v1;
+
+import "conform/options.proto";
+
+message Order {
+  enum State {
+    UNSPECIFIED = 0;
+    PLACED = 1;
+    SHIPPED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message OrderPlaced {
+  string order_id = 1 [(conform.field).reference = "orders.v1.Order"];
+}
+
+service Orders {
+  rpc Place(PlaceRequest) returns (PlaceResponse) {
+    option (conform.method).action = {
+      output: "Order.PLACED"
+      emit: "orders.v1.OrderPlaced{order_id: request.order_id}"
+    };
+  }
+  rpc Ship(ShipRequest) returns (ShipResponse) {
+    option (conform.method).action = { input: "Order.PLACED" output: "Order.SHIPPED" };
+  }
+}
+
+message PlaceRequest {
+  string order_id = 1;
+}
+message PlaceResponse {}
+message ShipRequest {
+  string order_id = 1;
+}
+message ShipResponse {}

@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package shipments.v1;
+
+import "conform/options.proto";
+
+message Shipment {
+  enum State {
+    UNSPECIFIED = 0;
+    PACKED = 1;
+    SENT = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Shipments {
+  rpc Create(CreateRequest) returns (CreateResponse) {
+    option (conform.method).action = { activity: "CreateShipment" output: "Shipment.PACKED" };
+  }
+  rpc Send(SendRequest) returns (SendResponse) {
+    option (conform.method).action = { input: "Shipment.PACKED" output: "Shipment.SENT" };
+  }
+}
+
+message CreateRequest {}
+message CreateResponse {
+  string shipment_id = 1;
+}
+message SendRequest {
+  string shipment_id = 1;
+}
+message SendResponse {}

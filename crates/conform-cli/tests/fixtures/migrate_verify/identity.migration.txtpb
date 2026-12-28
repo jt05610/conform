@@ -1,0 +1,4 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# conform-cli tests/fixtures/migrate_verify/identity.migration: accepts every default, which leaves
+# Lot's scale changes undefaulted (attribute_scale_changed).

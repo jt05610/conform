@@ -1,0 +1,29 @@
+// The composite: only here does a pizza meet an oven.
+syntax = "proto3";
+package kitchen;
+import "conform/options.proto";
+import "oven.proto";
+import "pizza.proto";
+
+// A place of the composite. Its place type is what the message has: a pizza and an oven.
+message Baking {
+  option (conform.message).place = {};
+  string pizza_id = 1 [(conform.field).reference = "pizza.Pizza"];
+  string oven_id = 2 [(conform.field).reference = "oven.Oven"];
+}
+service Kitchen {
+  rpc Bake(BakeRequest) returns (BakeResponse) {
+    option (conform.method).action = {
+      input: ["pizza.Pizza.TOPPED", "oven.Oven.FREE"]
+      output: "Baking"
+    };
+  }
+  rpc TakeOut(TakeOutRequest) returns (TakeOutResponse) {
+    option (conform.method).action = {
+      input: "Baking"
+      output: ["pizza.Pizza.OUT", "oven.Oven.FREE"]
+    };
+  }
+}
+message BakeRequest { string pizza_id = 1; string oven_id = 2; }  message BakeResponse {}
+message TakeOutRequest { string pizza_id = 1; string oven_id = 2; }  message TakeOutResponse {}

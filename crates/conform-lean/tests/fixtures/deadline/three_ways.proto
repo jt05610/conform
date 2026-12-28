@@ -1,0 +1,68 @@
+// A repair whose deadline has three ways out. They depend on how many helpers it has, and on how often it was
+// tried.
+syntax = "proto3";
+package desk.v1;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message Repair {
+  enum State {
+    UNSPECIFIED = 0;
+    WAITING = 1 [(conform.state) = {
+      leave_by: "this.since + duration(\"60s\")"
+      on_leave_by: ["Desk.Retry", "Desk.Escalate", "Desk.GiveUp"]
+    }];
+    ESCALATED = 2 [(conform.state).terminal = true];
+    ABANDONED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 tries = 2;
+  google.protobuf.Timestamp since = 3;
+  int64 helpers = 4;
+}
+message Helper {
+  enum State { UNSPECIFIED = 0; AWAKE = 1; GONE = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+  string repair_id = 2 [(conform.field).reference = "Repair"];
+}
+message RepairRequest { string repair_id = 1; }
+message HelperRequest { string repair_id = 1; string helper_id = 2; }
+message Empty {}
+
+service Desk {
+  rpc Open(RepairRequest) returns (Empty) { option (conform.method).action = {
+    output: "Repair.WAITING"
+    set: { field: "repair.tries" to: "0" }
+    set: { field: "repair.helpers" to: "0" }
+    set: { field: "repair.since" to: "event.time" }
+  }; }
+  rpc Assign(HelperRequest) returns (Empty) { option (conform.method).action = {
+    input: "Repair.WAITING"
+    output: ["Repair.WAITING", "Helper.AWAKE"]
+    set: { field: "helper.repair_id" to: "repair.id" }
+    set: { field: "repair.helpers" to: "repair.helpers + 1" }
+  }; }
+  rpc Leave(HelperRequest) returns (Empty) { option (conform.method).action = {
+    input: ["Repair.WAITING", "Helper.AWAKE"]
+    output: ["Repair.WAITING", "Helper.GONE"]
+    guard: "helper.repair_id == repair.id"
+    set: { field: "repair.helpers" to: "repair.helpers - 1" }
+  }; }
+  rpc Retry(RepairRequest) returns (Empty) { option (conform.method).action = {
+    input: "Repair.WAITING"
+    output: "Repair.WAITING"
+    guard: "repair.tries < 3 && repair.helpers > 0"
+    set: { field: "repair.tries" to: "repair.tries + 1" }
+    set: { field: "repair.since" to: "event.time" }
+  }; }
+  rpc Escalate(RepairRequest) returns (Empty) { option (conform.method).action = {
+    input: "Repair.WAITING"
+    output: "Repair.ESCALATED"
+    guard: "repair.tries >= 3 && repair.helpers > 0"
+  }; }
+  rpc GiveUp(RepairRequest) returns (Empty) { option (conform.method).action = {
+    input: "Repair.WAITING"
+    output: "Repair.ABANDONED"
+    guard: "repair.helpers <= 0"
+  }; }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "conform-server"
+description = "Serves a proved model over gRPC: decides each step, records it, and takes those that nobody calls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "conform_server"
+path = "src/lib.rs"
+
+[dependencies]
+conform-core = { path = "../conform-core" }
+conform-engine = { path = "../conform-engine" }
+postgres = "0.19"
+prost-reflect.workspace = true
+protox-parse = "0.10"
+serde_json.workspace = true
+tokio = { version = "1", features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
+tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "router", "server"] }
+tonic-reflection = "0.14"

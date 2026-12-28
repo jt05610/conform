@@ -1,0 +1,84 @@
+load("//bazel:rust_tests.bzl", "conform_rust_tests", "test_data")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+exports_files(["Cargo.toml"])
+
+filegroup(
+    name = "test_data",
+    srcs = test_data(),
+    visibility = ["//visibility:public"],
+)
+
+rust_library(
+    name = "conform_engine",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = glob(["src/**"], exclude = ["src/**/*.rs"], allow_empty = True),
+    crate_name = "conform_engine",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@conform_crates//:postgres",
+        "@conform_crates//:serde",
+        "@conform_crates//:serde_json",
+        "@conform_crates//:thiserror",
+        "@conform_crates//:uuid",
+        "//crates/conform-core",
+        "//crates/conform-lean",
+        "//crates/conform-proto",
+    ],
+)
+
+alias(name = "conform-engine", actual = ":conform_engine", visibility = ["//visibility:public"])
+
+_PG_TESTS = [
+    "append_only",
+    "batch",
+    "certificate_gate",
+    "deadlines",
+    "deliver",
+    "bool_fields",
+    "calls",
+    "decimal",
+    "fire",
+    "fire_latency",
+    "events",
+    "external_ids",
+    "head",
+    "many_services",
+    "empty_log",
+    "migrate",
+    "migrate_concurrent",
+    "migrate_replay",
+    "emitted",
+    "preserve",
+    "read",
+    "receive",
+    "references",
+    "replay",
+    "schema",
+    "schema_once",
+    "spontaneous",
+    "timeouts",
+    "values",
+    "vectors",
+]
+
+conform_rust_tests(
+    crate = ":conform_engine",
+    deps = [
+        "@conform_crates//:postgres",
+        "@conform_crates//:serde",
+        "@conform_crates//:serde_json",
+        "@conform_crates//:thiserror",
+        "@conform_crates//:uuid",
+        "//crates/conform-core",
+        "//crates/conform-lean",
+        "//crates/conform-proto",
+    ],
+    extra_data = {
+        "calls": ["//crates/conform-cli:test_data"],
+        "certificate_gate": ["//crates/conform-cli:test_data"],
+    },
+    proto = True,
+    postgres = _PG_TESTS,
+)

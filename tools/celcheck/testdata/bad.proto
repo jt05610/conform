@@ -1,0 +1,80 @@
+// CEL errors in guards, set values, message literals and invariants, asserted by site in main_test.go.
+syntax = "proto3";
+
+package bad;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+message Job {
+  enum State {
+    UNSPECIFIED = 0;
+    QUEUED = 1 [(conform.state).leave_by = "request.start"];
+    RUNNING = 2 [(conform.state).leave_by = "this.cost"];
+  }
+  option (conform.message).invariant = "this.label == 'x'";
+  option (conform.message).invariant = "request.n > 0";
+  option (conform.message).invariant = "this.count > 0u";
+  option (buf.validate.message).cel = { id: "macro" message: "" expression: "[1].all(x, x > this.cost)" };
+  State state = 1;
+  int64 cost = 2;
+  string label = 3;
+  uint64 count = 4;
+  google.protobuf.Timestamp placed_at = 5;
+}
+
+message Worker {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+  }
+  State state = 1;
+  int64 load = 2;
+  google.protobuf.Duration lead = 3;
+}
+
+message Sent {
+  string n = 1;
+}
+
+option (conform.file).channel = {
+  from: "bad.Sent"
+  to: "bad.Bad.Bad"
+  leave_by: "n"
+  on_leave_by: "bad.Bad.Bad"
+};
+
+service Bad {
+  rpc Bad(BadRequest) returns (BadResponse) {
+    option (conform.method).action = {
+      input: ["Job.QUEUED", "Worker.IDLE"]
+      output: ["Job.QUEUED", "Worker.IDLE"]
+      guard: "job.cost * 2 > 0"
+      guard: "job.label == 'x'"
+      guard: "job.cost > 0 || worker.load > 0"
+      guard: "size(job.label) == 2"
+      guard: "job.state == 1"
+      guard: "job.cost > 0 ? true : false"
+      guard: "has(job.cost)"
+      guard: "nope > 0"
+      guard: "request.n > 0.5"
+      guard: "job.cost > 0 &&\n  job.cost % 2 == 0"
+      guard: "job.state == Worker.State.IDLE"
+      guard: "job == job"
+      set: { field: "job.cost" to: "job.cost > 0" }
+      set: { field: "job.placed_at" to: "job.cost" }
+      set: { field: "worker.lead" to: "duration(\"1d\")" }
+      emit: "bad.Sent{n: job.cost > 0}"
+    };
+  }
+}
+
+message BadRequest {
+  string job_id = 1;
+  string worker_id = 2;
+  int64 n = 3;
+}
+
+message BadResponse {}

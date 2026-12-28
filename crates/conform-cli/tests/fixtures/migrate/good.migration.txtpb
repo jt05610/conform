@@ -1,0 +1,9 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# conform-cli tests/fixtures/migrate/good.migration: adopt decimal(6); the stored integer is
+# unchanged, it now reads as millionths.
+type {
+  name: "Stock"
+  field { name: "quantity_micros" value: "old.quantity_micros" }
+  drop_field: "legacy_count"
+}

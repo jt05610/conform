@@ -1,0 +1,43 @@
+syntax = "proto3";
+package bills;
+import "conform/options.proto";
+
+message Bill {
+  enum State {
+    UNSPECIFIED = 0;
+    PARKED = 1;
+    B1 = 2;
+    B2 = 3;
+    SENT = 4 [(conform.state).terminal = true];
+    WAITING = 9 [(conform.state).interface = true];
+  }
+  State state = 1;
+}
+
+service Bills {
+  rpc Start(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.WAITING" output: "Bill.B1" };
+  }
+  rpc Resume(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.PARKED" output: "Bill.B1" };
+  }
+  rpc Stop(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.B1 | Bill.B2" output: "Bill.PARKED" };
+  }
+  rpc Go1(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "Bill.B1"
+      output: "Bill.B2"
+    };
+  }
+  rpc Go2(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "Bill.B2"
+      output: "Bill.SENT"
+    };
+  }
+}
+message BillRequest { string bill_id = 1; }
+message Empty {}

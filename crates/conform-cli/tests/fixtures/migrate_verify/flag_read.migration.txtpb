@@ -1,0 +1,7 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# `approved` is read off the old `urgent`.
+type {
+  name: "Task"
+  field { name: "approved" value: "old.urgent" }
+}

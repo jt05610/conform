@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package billing.v1;
+
+import "conform/options.proto";
+
+message Invoice {
+  enum State {
+    UNSPECIFIED = 0;
+    RAISED = 1;
+    PAID = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message InvoicePaid {
+  string invoice_id = 1;
+}
+
+service Billing {
+  rpc Raise(RaiseRequest) returns (RaiseResponse) {
+    option (conform.method).action = { output: "Invoice.RAISED" };
+  }
+  rpc Pay(PayRequest) returns (PayResponse) {
+    option (conform.method).action = {
+      input: "Invoice.RAISED"
+      output: "Invoice.PAID"
+      emit: "billing.v1.InvoicePaid{invoice_id: request.invoice_id}"
+    };
+  }
+}
+
+message RaiseRequest {}
+message RaiseResponse {
+  string invoice_id = 1;
+}
+message PayRequest {
+  string invoice_id = 1;
+}
+message PayResponse {}

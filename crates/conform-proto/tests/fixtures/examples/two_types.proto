@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package helpdesk;
+
+import "conform/options.proto";
+
+message Ticket {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    ASSIGNED = 2;
+    CLOSED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Agent {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+    BUSY = 2;
+    RETIRED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service HelpdeskCommands {
+  rpc Hire(HireRequest) returns (HireResponse) {
+    option (conform.method).action = { output: "Agent.IDLE(a)" };
+  }
+  rpc Retire(RetireRequest) returns (RetireResponse) {
+    option (conform.method).action = { input: "Agent.IDLE(a)" output: "Agent.RETIRED(a)" };
+  }
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = { output: "Ticket.OPEN(t)" };
+  }
+  rpc Intake(IntakeRequest) returns (IntakeResponse) {
+    option (conform.method).action = { output: ["Ticket.OPEN(t)", "Agent.IDLE(a)"] };
+  }
+  rpc Assign(AssignRequest) returns (AssignResponse) {
+    option (conform.method).action = {
+      input: ["Ticket.OPEN(t)", "Agent.IDLE(a)"]
+      output: ["Ticket.ASSIGNED(t)", "Agent.BUSY(a)"]
+    };
+  }
+  rpc Resolve(ResolveRequest) returns (ResolveResponse) {
+    option (conform.method).action = {
+      input: ["Ticket.ASSIGNED(t)", "Agent.BUSY(a)"]
+      output: ["Ticket.CLOSED(t)", "Agent.IDLE(a)"]
+    };
+  }
+  rpc OpenAndAssign(OpenAndAssignRequest) returns (OpenAndAssignResponse) {
+    option (conform.method).action = {
+      input: "Agent.IDLE(a)"
+      output: ["Agent.BUSY(a)", "Ticket.ASSIGNED(t)"]
+    };
+  }
+  rpc Merge(MergeRequest) returns (MergeResponse) {
+    option (conform.method).action = {
+      input: ["Ticket.OPEN(x)", "Ticket.OPEN(y)"]
+      output: ["Ticket.ASSIGNED(x)", "Ticket.ASSIGNED(y)"]
+    };
+  }
+}
+
+message HireRequest {}
+
+message HireResponse {
+  string a_id = 1;
+}
+
+message RetireRequest {
+  string a_id = 1;
+}
+
+message RetireResponse {}
+
+message OpenRequest {}
+
+message OpenResponse {
+  string t_id = 1;
+}
+
+message IntakeRequest {}
+
+message IntakeResponse {
+  string t_id = 1;
+  string a_id = 2;
+}
+
+message AssignRequest {
+  string t_id = 1;
+  string a_id = 2;
+}
+
+message AssignResponse {}
+
+message ResolveRequest {
+  string t_id = 1;
+  string a_id = 2;
+}
+
+message ResolveResponse {}
+
+message OpenAndAssignRequest {
+  string a_id = 1;
+}
+
+message OpenAndAssignResponse {
+  string t_id = 1;
+}
+
+message MergeRequest {
+  string x_id = 1;
+  string y_id = 2;
+}
+
+message MergeResponse {}

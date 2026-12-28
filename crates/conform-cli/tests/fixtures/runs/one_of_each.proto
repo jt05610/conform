@@ -1,0 +1,52 @@
+// A thing can leave `c` with the part of another one: one thing and one part alone would be stuck.
+syntax = "proto3";
+package each;
+import "conform/options.proto";
+
+message T {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    C = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message P {
+  enum State {
+    UNSPECIFIED = 0;
+    FRESH = 1;
+    USED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "T.A" };
+  }
+  rpc Plain(PlainRequest) returns (Empty) {
+    option (conform.method).action = { input: "T.A" output: "T.B" };
+  }
+  rpc Extra(ExtraRequest) returns (Empty) {
+    option (conform.method).action = { input: "T.A" output: "T.C" };
+  }
+  rpc Leave(LeaveRequest) returns (Empty) {
+    option (conform.method).action = { input: "T.B" output: "T.END" };
+  }
+  rpc Part(PartRequest) returns (Empty) {
+    option (conform.method).action = { output: "P.FRESH" };
+  }
+  rpc Use(UseRequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.C", "P.FRESH"] output: ["T.END", "P.USED"] };
+  }
+}
+message Empty {}
+message MakeRequest { string t_id = 1; }
+message PlainRequest { string t_id = 1; }
+message ExtraRequest { string t_id = 1; }
+message LeaveRequest { string t_id = 1; }
+message PartRequest { string p_id = 1; }
+message UseRequest { string t_id = 1; string p_id = 2; }

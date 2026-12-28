@@ -1,0 +1,34 @@
+// Like closes.proto, but there is somewhere for the message to go after a deadline: GiveUp notes the order as lost,
+// whatever became of its slot. Rescue is no such place: it needs the slot that may be closed.
+syntax = "proto3";
+package stuck.worker.v1;
+import "conform/options.proto";
+
+message Slot {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    TAKEN = 2 [(conform.state).terminal = true];
+    CLOSED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+message Lost {
+  enum State {
+    UNSPECIFIED = 0;
+    NOTED = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+message SlotRequest { string slot_id = 1; }
+message LostRequest {}
+message LostResponse { string lost_id = 1; }
+message Empty {}
+
+service Worker {
+  rpc Open(SlotRequest) returns (Empty) { option (conform.method).action = { output: "Slot.READY" }; }
+  rpc Close(SlotRequest) returns (Empty) { option (conform.method).action = { input: "Slot.READY" output: "Slot.CLOSED" }; }
+  rpc Take(SlotRequest) returns (Empty) { option (conform.method).action = { input: "Slot.READY" output: "Slot.TAKEN" }; }
+  rpc Rescue(SlotRequest) returns (Empty) { option (conform.method).action = { input: "Slot.READY" output: "Slot.TAKEN" }; }
+  rpc GiveUp(LostRequest) returns (LostResponse) { option (conform.method).action = { output: "Lost.NOTED" }; }
+}

@@ -1,0 +1,22 @@
+// Refused: a slot can be closed before its order's message is taken, and then nothing ever takes it.
+syntax = "proto3";
+package stuck.worker.v1;
+import "conform/options.proto";
+
+message Slot {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    TAKEN = 2 [(conform.state).terminal = true];
+    CLOSED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+message SlotRequest { string slot_id = 1; }
+message Empty {}
+
+service Worker {
+  rpc Open(SlotRequest) returns (Empty) { option (conform.method).action = { output: "Slot.READY" }; }
+  rpc Close(SlotRequest) returns (Empty) { option (conform.method).action = { input: "Slot.READY" output: "Slot.CLOSED" }; }
+  rpc Take(SlotRequest) returns (Empty) { option (conform.method).action = { input: "Slot.READY" output: "Slot.TAKEN" }; }
+}

@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package fulfilment.v1;
+
+import "conform/options.proto";
+import "orders.proto";
+import "shipments.proto";
+
+option (conform.file).channel = {
+  from: "orders.v1.OrderPlaced"
+  to: "shipments.v1.Shipments.Schedule"
+};
+option (conform.file).channel = {
+  from: "shipments.v1.ShipmentSent"
+  to: "orders.v1.Orders.Ship"
+};
+
+service Fulfilment {
+  rpc PlaceOrder(orders.v1.PlaceRequest) returns (orders.v1.PlaceResponse) {
+    option (conform.method).forward = "orders.v1.Orders.Place";
+  }
+  rpc Dispatch(shipments.v1.DispatchRequest) returns (shipments.v1.DispatchResponse) {
+    option (conform.method).forward = "shipments.v1.Shipments.Dispatch";
+  }
+}

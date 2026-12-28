@@ -1,0 +1,66 @@
+// Dinner from Ann's side: order, wait, eat.
+syntax = "proto3";
+
+package dinner;
+
+import "conform/options.proto";
+
+message Person {
+  enum State {
+    UNSPECIFIED = 0;
+    HUNGRY = 1;
+    WAITING = 2;
+    EATING = 3;
+    FULL = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Meal {
+  enum State {
+    UNSPECIFIED = 0;
+    HOT = 1;
+    SERVED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Ordered {
+  string person_id = 1 [(conform.field).reference = "Person"];
+}
+
+service Dinner {
+  rpc GetHungry(GetHungryRequest) returns (GetHungryResponse) {
+    option (conform.method).action = { output: "Person.HUNGRY" };
+  }
+  rpc Order(OrderRequest) returns (OrderResponse) {
+    option (conform.method).action = {
+      input: "Person.HUNGRY"
+      output: "Person.WAITING"
+      emit: "dinner.Ordered{person_id: request.person_id}"
+    };
+  }
+  rpc Plate(PlateRequest) returns (PlateResponse) {
+    option (conform.method).action = { output: "Meal.HOT" };
+  }
+  rpc Serve(ServeRequest) returns (ServeResponse) {
+    option (conform.method).action = {
+      input: ["Person.WAITING", "Meal.HOT"]
+      output: ["Person.EATING", "Meal.SERVED"]
+    };
+  }
+  rpc FinishEating(FinishEatingRequest) returns (FinishEatingResponse) {
+    option (conform.method).action = { input: "Person.EATING" output: "Person.FULL" };
+  }
+}
+
+message GetHungryRequest { string person_id = 1; }
+message GetHungryResponse {}
+message OrderRequest { string person_id = 1; }
+message OrderResponse {}
+message PlateRequest {}
+message PlateResponse { string meal_id = 1; }
+message ServeRequest { string person_id = 1; string meal_id = 2; }
+message ServeResponse {}
+message FinishEatingRequest { string person_id = 1; }
+message FinishEatingResponse {}

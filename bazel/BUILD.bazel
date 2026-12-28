@@ -1,0 +1,27 @@
+load("//bazel:tools.bzl", "tools")
+
+exports_files(["rust_tests.bzl", "with_postgres.sh", "with_tools.sh"], visibility = ["//visibility:public"])
+
+tools(
+    name = "tools",
+    visibility = ["//visibility:public"],
+)
+
+# An empty database, made once: each test that uses Postgres starts its own server on a copy of it.
+# Nothing in it has to survive a crash.
+# 300 connections: a test may play several systems at once, each with a connection for every leaf.
+genrule(
+    name = "postgres_template",
+    testonly = True,
+    srcs = ["@conform_test_postgres//:files"],
+    outs = ["postgres_template.tar"],
+    cmd = """
+dir=$$(mktemp -d)
+$(execpath @conform_test_postgres//:pg/bin/initdb) -D $$dir/data -U postgres --auth=trust --encoding=UTF8 --no-locale --no-sync >/dev/null
+printf "listen_addresses = ''\\nfsync = off\\nsynchronous_commit = off\\nfull_page_writes = off\\nmax_connections = 300\\n" >> $$dir/data/postgresql.conf
+tar -cf $@ -C $$dir data
+rm -rf $$dir
+""",
+    tools = ["@conform_test_postgres//:pg/bin/initdb"],
+    visibility = ["//visibility:public"],
+)

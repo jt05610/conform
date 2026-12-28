@@ -1,0 +1,106 @@
+syntax = "proto3";
+
+package mig.v1;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Bin {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    GONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 2;
+}
+
+message Item {
+  option (buf.validate.message).cel = { id: "qty_nonneg" expression: "this.qty >= 0" };
+  enum State {
+    UNSPECIFIED = 0;
+    NEW = 1;
+    PICKING = 2;
+    DONE = 3 [(conform.state).terminal = true];
+    ARCHIVED = 4 [(conform.state).terminal = true];
+  }
+  State state = 5;
+  int64 qty = 2;
+  int64 reserved = 3;
+  int64 batch = 4;
+  string bin_id = 8 [(conform.field).reference = "Bin"];
+}
+
+service Mig {
+  rpc AddBin(Empty) returns (AddBinResponse) {
+    option (conform.method).action = {
+      output: "Bin.READY"
+    };
+  }
+  rpc AddItem(AddReq) returns (AddItemResponse) {
+    option (conform.method).action = {
+      output: "Item.NEW"
+      set: { field: "item.bin_id" to: "request.bin_id" }
+      set: { field: "item.qty" to: "request.qty" }
+      set: { field: "item.reserved" to: "request.reserved" }
+      set: { field: "item.batch" to: "request.batch" }
+    };
+  }
+  rpc Pick(PickRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Item.NEW"
+      output: "Item.PICKING"
+    };
+  }
+  rpc Finish(FinishRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Item.PICKING"
+      output: "Item.DONE"
+    };
+  }
+  rpc Archive(ArchiveRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Item.NEW"
+      output: "Item.ARCHIVED"
+    };
+  }
+  rpc RetireBin(RetireBinRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Bin.READY"
+      output: "Bin.GONE"
+    };
+  }
+}
+
+message Empty {}
+
+message AddBinResponse {
+  string bin_id = 1;
+}
+
+message AddReq {
+  string bin_id = 9 [(conform.field).reference = "Bin"];
+  string key = 1;
+  int64 qty = 2;
+  int64 reserved = 3;
+  int64 batch = 4;
+}
+
+message AddItemResponse {
+  string item_id = 1;
+}
+
+message PickRequest {
+  string item_id = 1;
+}
+
+message FinishRequest {
+  string item_id = 1;
+}
+
+message ArchiveRequest {
+  string item_id = 1;
+}
+
+message RetireBinRequest {
+  string bin_id = 1;
+}

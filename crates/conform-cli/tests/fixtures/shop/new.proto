@@ -1,0 +1,135 @@
+// The new model: a `total` that is never negative, a state `HELD` and a type `Crate`.
+syntax = "proto3";
+
+package mv;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Order {
+  option (conform.message).invariant = "!(this.state == mv.Order.State.OPEN) || this.packed";
+  option (buf.validate.message).cel = { id: "qty_nonneg" expression: "this.qty >= 0" };
+  option (buf.validate.message).cel = { id: "total_nonneg" expression: "this.total >= 0" };
+  enum State {
+    UNSPECIFIED = 0;
+    NEW = 1;
+    OPEN = 2;
+    HELD = 3;
+    DONE = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 qty = 2;
+  int64 total = 3;
+  bool packed = 4;
+  string box_id = 5 [(conform.field).reference = "Box"];
+}
+
+message Box {
+  enum State {
+    UNSPECIFIED = 0;
+    FREE = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Crate {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Shop {
+  rpc MakeBox(MakeBoxRequest) returns (MakeBoxResponse) {
+    option (conform.method).action = {
+      output: "Box.FREE"
+    };
+  }
+  rpc MakeCrate(MakeCrateRequest) returns (MakeCrateResponse) {
+    option (conform.method).action = {
+      output: "Crate.READY"
+    };
+  }
+  rpc MakeOrder(MakeOrderRequest) returns (MakeOrderResponse) {
+    option (conform.method).action = {
+      input: "Box.FREE"
+      output: ["Box.FREE", "Order.NEW"]
+      guard: "request.qty >= 0"
+      set: { field: "order.box_id" to: "box.id" }
+      set: { field: "order.packed" to: "false" }
+      set: { field: "order.qty" to: "request.qty" }
+      set: { field: "order.total" to: "request.qty" }
+    };
+  }
+  rpc Pack(PackRequest) returns (PackResponse) {
+    option (conform.method).action = {
+      input: "Order.NEW"
+      output: "Order.OPEN"
+      set: { field: "order.packed" to: "true" }
+    };
+  }
+  rpc Hold(HoldRequest) returns (HoldResponse) {
+    option (conform.method).action = {
+      input: "Order.OPEN"
+      output: "Order.HELD"
+    };
+  }
+  rpc Release(ReleaseRequest) returns (ReleaseResponse) {
+    option (conform.method).action = {
+      input: "Order.HELD"
+      output: "Order.DONE"
+    };
+  }
+  rpc Ship(ShipRequest) returns (ShipResponse) {
+    option (conform.method).action = {
+      input: "Order.OPEN"
+      output: "Order.DONE"
+    };
+  }
+}
+
+message MakeBoxRequest {}
+
+message MakeBoxResponse {
+  string box_id = 1;
+}
+
+message MakeCrateRequest {}
+
+message MakeCrateResponse {
+  string crate_id = 1;
+}
+
+message MakeOrderRequest {
+  string box_id = 1;
+  int64 qty = 2;
+}
+
+message MakeOrderResponse {
+  string order_id = 1;
+}
+
+message PackRequest {
+  string order_id = 1;
+}
+
+message PackResponse {}
+
+message HoldRequest {
+  string order_id = 1;
+}
+
+message HoldResponse {}
+
+message ReleaseRequest {
+  string order_id = 1;
+}
+
+message ReleaseResponse {}
+
+message ShipRequest {
+  string order_id = 1;
+}
+
+message ShipResponse {}

@@ -1,0 +1,10 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# v1_to_v2_bad.migration: refused by verification,
+# since shelf_life = 0 breaks the new invariant shelf_life > 0.
+type {
+  name: "Lot"
+  state { from: "archived" to: "discarded" }
+  field { name: "weight" value: "old.weight" }
+  field { name: "shelf_life" value: "0" }
+}

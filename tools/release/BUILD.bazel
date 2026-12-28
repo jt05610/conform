@@ -1,0 +1,70 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
+load(":licenses.bzl", "third_party_notices")
+
+py_binary(
+    name = "package",
+    srcs = ["package.py"],
+    main = "package.py",
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "notices_tool",
+    srcs = ["notices.py"],
+    main = "notices.py",
+)
+
+filegroup(
+    name = "licences",
+    srcs = glob(["licences/*.txt"]),
+)
+
+third_party_notices(
+    name = "notices",
+    binaries = [
+        "//crates/conform-cli:conform",
+        "//tools/celcheck:celcheck",
+        "@protobuf//:protoc",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "package_test",
+    srcs = ["notices.py", "package.py", "package_test.py"],
+    main = "package_test.py",
+    data = [
+        "install.sh",
+        "check_linux.sh",
+        "check_macos.sh",
+        ":notices",
+        "//:Cargo.toml",
+        "//:MODULE.bazel",
+        "//crates/conform-cli:conform",
+        "//proto/conform:options.proto",
+        "//proto/buf/validate:validate.proto",
+        "@protobuf//:well_known_type_protos",
+        "@protobuf//:descriptor_proto_srcs",
+        "@protobuf//:protoc",
+    ],
+    imports = ["."],
+    timeout = "long",
+)
+
+sh_test(
+    name = "check_macos_binaries_test",
+    srcs = ["check_macos.sh"],
+    args = [
+        "$(rootpath //crates/conform-cli:conform)",
+        "$(rootpath //tools/celcheck:celcheck)",
+        "$(rootpath @protobuf//:protoc)",
+    ],
+    data = [
+        "//crates/conform-cli:conform",
+        "//tools/celcheck:celcheck",
+        "@protobuf//:protoc",
+    ],
+    tags = ["manual"],
+)

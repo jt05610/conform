@@ -1,0 +1,83 @@
+// The ledger model of the migration tests: quantities are int64 millionths.
+syntax = "proto3";
+
+package ledger.v1;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Stock {
+  enum State {
+    UNSPECIFIED = 0;
+    TRACKED = 1 [(conform.state).terminal = true];
+  }
+  option (buf.validate.message).cel = { id: "added_nonnegative" expression: "this.added >= 0" };
+  option (buf.validate.message).cel = { id: "removed_nonnegative" expression: "this.removed >= 0" };
+  option (buf.validate.message).cel = { id: "conserved" expression: "this.quantity == this.opening + this.added - this.removed" };
+  State state = 6;
+  int64 opening = 2 [(conform.field).decimal = 6];
+  int64 added = 3 [(conform.field).decimal = 6];
+  int64 removed = 4 [(conform.field).decimal = 6];
+  int64 quantity = 5 [(conform.field).decimal = 6];
+}
+
+message Entry {
+  enum State {
+    UNSPECIFIED = 0;
+    POSTED = 1 [(conform.state).terminal = true];
+  }
+  option (buf.validate.message).cel = { id: "entry_positive" expression: "this.amount > 0" };
+  State state = 3;
+  int64 amount = 2 [(conform.field).decimal = 6];
+}
+
+service Ledger {
+  rpc OpenStock(OpenRequest) returns (OpenStockResponse) {
+    option (conform.method).action = {
+      output: "Stock.TRACKED"
+      set: { field: "stock.opening" to: "request.opening" }
+      set: { field: "stock.added" to: "0" }
+      set: { field: "stock.removed" to: "0" }
+      set: { field: "stock.quantity" to: "request.opening" }
+    };
+  }
+  rpc AddStock(EntryRequest) returns (EntryResponse) {
+    option (conform.method).action = {
+      input: "Stock.TRACKED"
+      output: ["Stock.TRACKED", "Entry.POSTED"]
+      guard: "request.amount > 0"
+      set: { field: "stock.added" to: "stock.added + request.amount" }
+      set: { field: "stock.quantity" to: "stock.quantity + request.amount" }
+      set: { field: "entry.amount" to: "request.amount" }
+    };
+  }
+  rpc RemoveStock(EntryRequest) returns (EntryResponse) {
+    option (conform.method).action = {
+      input: "Stock.TRACKED"
+      output: ["Stock.TRACKED", "Entry.POSTED"]
+      guard: "request.amount > 0"
+      set: { field: "stock.removed" to: "stock.removed + request.amount" }
+      set: { field: "stock.quantity" to: "stock.quantity - request.amount" }
+      set: { field: "entry.amount" to: "request.amount" }
+    };
+  }
+}
+
+message OpenRequest {
+  string key = 1;
+  int64 opening = 2 [(conform.field).decimal = 6];
+}
+
+message OpenStockResponse {
+  string stock_id = 1;
+}
+
+message EntryRequest {
+  string stock_id = 3;
+  string key = 1;
+  int64 amount = 2 [(conform.field).decimal = 6];
+}
+
+message EntryResponse {
+  string entry_id = 1;
+}

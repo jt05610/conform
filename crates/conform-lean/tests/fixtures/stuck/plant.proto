@@ -1,0 +1,11 @@
+// Joins the sender to one of the workers: waits.proto, closes.proto or never.proto, given as worker.proto.
+syntax = "proto3";
+package stuck.v1;
+import "conform/options.proto";
+import "maker.proto";
+import "worker.proto";
+
+option (conform.file).channel = {
+  from: "stuck.maker.v1.Placed"
+  to: "stuck.worker.v1.Worker.Take"
+};

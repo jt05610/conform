@@ -1,0 +1,25 @@
+// Refused: the receiver's guard asks for a count that no action ever raises.
+syntax = "proto3";
+package stuck.worker.v1;
+import "conform/options.proto";
+
+message Slot {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    TAKEN = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 count = 2;
+}
+message SlotRequest { string slot_id = 1; }
+message Empty {}
+
+service Worker {
+  rpc Open(SlotRequest) returns (Empty) { option (conform.method).action = { output: "Slot.READY" set: { field: "slot.count" to: "0" } }; }
+  rpc Take(SlotRequest) returns (Empty) { option (conform.method).action = {
+      input: "Slot.READY"
+      output: "Slot.TAKEN"
+      guard: "slot.count > 0"
+    }; }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "conform-qc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+proc-macro2 = "1"
+syn = { version = "2", features = ["full", "visit"] }
+sqlparser = { version = "0.53", features = ["visitor"] }

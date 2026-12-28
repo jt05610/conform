@@ -1,0 +1,8 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# A bad migration: a tenth of the stored integer is not an integer,
+# and CEL over stored integers has no `/`.
+type {
+  name: "Stock"
+  field { name: "quantity_micros" value: "old.quantity_micros / 10" }
+}

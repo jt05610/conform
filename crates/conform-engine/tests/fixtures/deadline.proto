@@ -1,0 +1,66 @@
+// An order that has to ship by a deadline: its lead time after the moment it was last stamped.
+syntax = "proto3";
+
+package deadline.v1;
+
+import "conform/options.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+message Order {
+  enum State {
+    UNSPECIFIED = 0;
+    PLACED = 1;
+    PAID = 2 [(conform.state).leave_by = "this.since + this.lead_time"];
+    SHIPPED = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+  google.protobuf.Duration lead_time = 3;
+}
+
+service Orders {
+  rpc Place(PlaceRequest) returns (PlaceResponse) {
+    option (conform.method).action = {
+      output: "Order.PLACED"
+      set: { field: "order.since" to: "event.time" }
+      set: { field: "order.lead_time" to: "request.lead_time" }
+    };
+  }
+  rpc Pay(OrderRequest) returns (OrderResponse) {
+    option (conform.method).action = {
+      input: "Order.PLACED"
+      output: "Order.PAID"
+      set: { field: "order.since" to: "event.time" }
+    };
+  }
+  rpc Reschedule(RescheduleRequest) returns (OrderResponse) {
+    option (conform.method).action = {
+      input: "Order.PAID"
+      output: "Order.PAID"
+      set: { field: "order.lead_time" to: "request.lead_time" }
+    };
+  }
+  rpc Ship(OrderRequest) returns (OrderResponse) {
+    option (conform.method).action = { input: "Order.PAID" output: "Order.SHIPPED" };
+  }
+}
+
+message PlaceRequest {
+  google.protobuf.Duration lead_time = 1;
+}
+
+message PlaceResponse {
+  string order_id = 1;
+}
+
+message OrderRequest {
+  string order_id = 1;
+}
+
+message RescheduleRequest {
+  string order_id = 1;
+  google.protobuf.Duration lead_time = 2;
+}
+
+message OrderResponse {}

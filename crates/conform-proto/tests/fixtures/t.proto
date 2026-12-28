@@ -1,0 +1,14 @@
+syntax = "proto3";
+package t;
+
+message Item {
+  int64 quantity = 1;
+  string note = 2;
+  int32 weight = 3;
+  repeated int32 tags = 4;
+}
+
+message AddRequest {
+  int64 quantity = 1;
+  int32 priority = 2;
+}

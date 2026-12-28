@@ -1,0 +1,38 @@
+// Conform takes `Park` at once, so `Close` happens only if a caller is faster.
+syntax = "proto3";
+package faster;
+import "conform/options.proto";
+
+message T {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    END = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "T.A" };
+  }
+  rpc Park(ParkRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "T.A"
+      output: "T.B"
+    };
+  }
+  rpc Back(BackRequest) returns (Empty) {
+    option (conform.method).action = { input: "T.B" output: "T.A" };
+  }
+  rpc Close(CloseRequest) returns (Empty) {
+    option (conform.method).action = { input: "T.A" output: "T.END" };
+  }
+}
+message Empty {}
+message MakeRequest { string t_id = 1; }
+message ParkRequest { string t_id = 1; }
+message BackRequest { string t_id = 1; }
+message CloseRequest { string t_id = 1; }

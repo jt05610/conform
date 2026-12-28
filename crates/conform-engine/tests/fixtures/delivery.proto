@@ -1,0 +1,86 @@
+// A delivered file with three yes/no facts: picked up, archived, source removed.
+syntax = "proto3";
+
+package delivery.v1;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message File {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    DONE = 2 [(conform.state).terminal = true];
+  }
+  option (buf.validate.message).cel = { id: "archived_was_picked_up" expression: "!this.archived || this.picked_up" };
+  option (buf.validate.message).cel = { id: "removed_was_archived" expression: "!this.source_removed || this.archived" };
+  State state = 1;
+  bool picked_up = 3;
+  bool archived = 4;
+  bool source_removed = 5;
+}
+
+service Delivery {
+  rpc Receive(ReceiveRequest) returns (ReceiveResponse) {
+    option (conform.method).action = {
+      output: "File.OPEN"
+      set: { field: "file.picked_up" to: "false" }
+      set: { field: "file.archived" to: "false" }
+      set: { field: "file.source_removed" to: "false" }
+    };
+  }
+  rpc PickUp(FileRequest) returns (FileResponse) {
+    option (conform.method).action = {
+      input: "File.OPEN"
+      output: "File.OPEN"
+      guard: "!file.picked_up"
+      set: { field: "file.picked_up" to: "true" }
+    };
+  }
+  rpc Archive(FileRequest) returns (FileResponse) {
+    option (conform.method).action = {
+      input: "File.OPEN"
+      output: "File.OPEN"
+      guard: "file.picked_up && !file.archived"
+      set: { field: "file.archived" to: "true" }
+    };
+  }
+  rpc RemoveSource(RemoveRequest) returns (FileResponse) {
+    option (conform.method).action = {
+      input: "File.OPEN"
+      output: "File.OPEN"
+      guard: "file.archived && file.source_removed == false"
+      set: { field: "file.source_removed" to: "request.removed" }
+    };
+  }
+  rpc Finish(FinishRequest) returns (FileResponse) {
+    option (conform.method).action = {
+      input: "File.OPEN"
+      output: "File.DONE"
+      guard: "file.source_removed == true"
+    };
+  }
+}
+
+message ReceiveRequest {
+  string name = 1;
+}
+
+message ReceiveResponse {
+  string file_id = 1;
+}
+
+message FileRequest {
+  string file_id = 1;
+}
+
+message RemoveRequest {
+  string file_id = 1;
+  bool removed = 2;
+}
+
+message FileResponse {}
+
+message FinishRequest {
+  string file_id = 1;
+}

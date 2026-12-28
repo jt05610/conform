@@ -1,0 +1,44 @@
+// The receiving leaf: two actions that take a sale by its size. Over 1000 neither takes it.
+syntax = "proto3";
+
+package stock.v1;
+
+import "conform/options.proto";
+
+message Lot {
+  enum State {
+    UNSPECIFIED = 0;
+    SMALL = 1 [(conform.state).terminal = true];
+    BULK = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 size = 2;
+}
+
+service Stock {
+  rpc TakeSmall(TakeRequest) returns (TakeResponse) {
+    option (conform.method).action = {
+      output: "Lot.SMALL"
+      guard: "request.amount <= 100"
+      set: { field: "lot.size" to: "request.amount" }
+    };
+  }
+  rpc TakeBulk(TakeRequest) returns (TakeResponse) {
+    option (conform.method).action = {
+      output: "Lot.BULK"
+      guard: "request.amount <= 1000"
+      set: { field: "lot.size" to: "request.amount" }
+    };
+  }
+  // Takes every sale, whatever its size: the second channel of the same message.
+  rpc Record(TakeRequest) returns (TakeResponse) {
+    option (conform.method).action = { output: "Lot.SMALL" set: { field: "lot.size" to: "request.amount" } };
+  }
+}
+
+message TakeRequest {
+  int64 amount = 1;
+}
+message TakeResponse {
+  string lot_id = 1;
+}

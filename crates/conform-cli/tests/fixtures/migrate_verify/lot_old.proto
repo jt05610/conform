@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package d;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Lot {
+  enum State {
+    UNSPECIFIED = 0;
+    AVAIL = 1;
+    GONE = 2 [(conform.state).terminal = true];
+  }
+  option (buf.validate.message).cel = { id: "conserved" expression: "this.orig == this.qty + this.taken" };
+  State state = 1;
+  int64 orig = 2;
+  int64 qty = 3;
+  int64 taken = 4;
+}
+
+service D {
+  rpc MakeLot(MakeLotRequest) returns (MakeLotResponse) {
+    option (conform.method).action = {
+      output: "Lot.AVAIL"
+      guard: "request.amount > 0"
+      set: { field: "lot.orig" to: "request.amount" }
+      set: { field: "lot.qty" to: "request.amount" }
+      set: { field: "lot.taken" to: "0" }
+    };
+  }
+  rpc Take(TakeRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Lot.AVAIL"
+      output: "Lot.AVAIL"
+      guard: "request.n > 0"
+      guard: "lot.qty >= request.n"
+      set: { field: "lot.qty" to: "lot.qty - request.n" }
+      set: { field: "lot.taken" to: "lot.taken + request.n" }
+    };
+  }
+  rpc Exhaust(ExhaustRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Lot.AVAIL"
+      output: "Lot.GONE"
+      guard: "lot.qty == 0"
+    };
+  }
+}
+
+message MakeLotRequest {
+  int64 amount = 1;
+}
+
+message MakeLotResponse {
+  string lot_id = 1;
+}
+
+message TakeRequest {
+  string lot_id = 1;
+  int64 n = 2;
+}
+
+message ExhaustRequest {
+  string lot_id = 1;
+}
+
+message Empty {}

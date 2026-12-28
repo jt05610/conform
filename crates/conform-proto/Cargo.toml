@@ -1,0 +1,14 @@
+[package]
+name = "conform-proto"
+description = "Conform models as protobuf descriptor sets with CEL: front end, IR, lowering, drawings and migrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+conform-core = { path = "../conform-core" }
+prost-reflect.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2.workspace = true

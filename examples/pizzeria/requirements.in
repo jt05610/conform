@@ -1,0 +1,4 @@
+# What kitchen.py needs. requirements.txt pins it for the test:
+#   uv pip compile --universal --python-version 3.12 --generate-hashes --no-annotate requirements.in -o requirements.txt
+grpcio
+grpcio-tools

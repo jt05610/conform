@@ -1,0 +1,49 @@
+load("@conform_test_pip//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//bazel:rust_tests.bzl", "PG_DATA", "PG_ENV")
+
+filegroup(
+    name = "models",
+    srcs = glob([
+        "*.proto",
+        "levels/**/*.proto",
+    ]),
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "pizzeria_test",
+    srcs = ["pizzeria_test.py"],
+    data = [
+        ":models",
+        "README.md",
+        "animate.py",
+        "animated.svg",
+        "kitchen.py",
+        "levels/4/net.svg",
+        "state_machine.py",
+        "temporal_kitchen.py",
+        "//bazel:tools",
+        "//bazel:tools/protoc",
+        "//crates/conform-cli:conform",
+        "//proto/conform:options.proto",
+        "//tools/celcheck",
+        "@conform_test_grpcurl//:grpcurl",
+        "@conform_lean_toolchain//:lean",
+    ] + PG_DATA,
+    env = PG_ENV | {
+        "CONFORM_TEST_BIN": "$(rootpath //crates/conform-cli:conform)",
+        "CONFORM_TEST_PROTOC": "$(rootpath //bazel:tools/protoc)",
+        "CONFORM_TEST_CELCHECK": "$(rootpath //tools/celcheck)",
+        "CONFORM_TEST_GRPCURL": "$(rootpath @conform_test_grpcurl//:grpcurl)",
+        "CONFORM_TEST_OPTIONS": "$(rootpath //proto/conform:options.proto)",
+        "CONFORM_TEST_WITH_POSTGRES": "$(rootpath //bazel:with_postgres.sh)",
+        "CONFORM_LEAN": "$(rootpath @conform_lean_toolchain//:lean)",
+        "CONFORM_REQUIRE_LEAN": "1",
+    },
+    deps = [
+        requirement("grpcio"),
+        requirement("grpcio-tools"),
+    ],
+    size = "medium",
+)

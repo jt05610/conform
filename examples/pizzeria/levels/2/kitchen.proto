@@ -1,0 +1,37 @@
+// The kitchen as one step: a ticket comes in, a pizza goes out.
+syntax = "proto3";
+
+package kitchen;
+
+import "conform/options.proto";
+
+message Ticket {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    TAKEN = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message PizzaBaked {
+  string ticket_id = 1 [(conform.field).reference = "Ticket"];
+}
+
+service Kitchen {
+  rpc AddTicket(AddTicketRequest) returns (AddTicketResponse) {
+    option (conform.method).action = { output: "Ticket.OPEN" };
+  }
+  rpc MakePizza(MakePizzaRequest) returns (MakePizzaResponse) {
+    option (conform.method).action = {
+      input: "Ticket.OPEN"
+      output: "Ticket.TAKEN"
+      emit: "kitchen.PizzaBaked{ticket_id: request.ticket_id}"
+    };
+  }
+}
+
+message AddTicketRequest {}
+message AddTicketResponse { string ticket_id = 1; }
+message MakePizzaRequest { string ticket_id = 1; }
+message MakePizzaResponse {}

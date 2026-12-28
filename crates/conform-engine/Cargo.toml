@@ -1,0 +1,16 @@
+[package]
+name = "conform-engine"
+description = "Executes conform models against Postgres, storing all state as append-only OCEL 2.0 tables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+conform-core = { path = "../conform-core" }
+conform-lean = { path = "../conform-lean" }
+conform-proto = { path = "../conform-proto" }
+postgres = { version = "0.19", features = ["with-serde_json-1", "with-uuid-1"] }
+uuid = { version = "1", features = ["v4"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

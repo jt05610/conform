@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package t;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Task {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    DONE = 2 [(conform.state).terminal = true];
+  }
+  option (buf.validate.message).cel = { id: "approved_was_urgent" expression: "!this.approved || this.urgent" };
+  State state = 1;
+  bool urgent = 2;
+  bool approved = 3;
+}
+
+service T {
+  rpc Make(MakeRequest) returns (MakeResponse) {
+    option (conform.method).action = {
+      output: "Task.OPEN"
+      set: { field: "task.urgent" to: "false" }
+      set: { field: "task.approved" to: "false" }
+    };
+  }
+  rpc Approve(TaskRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Task.OPEN"
+      output: "Task.OPEN"
+      guard: "task.urgent && !task.approved"
+      set: { field: "task.approved" to: "true" }
+    };
+  }
+  rpc Flag(TaskRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Task.OPEN"
+      output: "Task.OPEN"
+      guard: "!task.urgent"
+      set: { field: "task.urgent" to: "true" }
+    };
+  }
+  rpc Finish(TaskRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Task.OPEN"
+      output: "Task.DONE"
+      guard: "task.approved"
+    };
+  }
+}
+
+message MakeRequest {}
+
+message MakeResponse {
+  string task_id = 1;
+}
+
+message TaskRequest {
+  string task_id = 1;
+}
+
+message Empty {}

@@ -1,0 +1,13 @@
+[package]
+name = "conform-lean"
+description = "Unbounded Lean 4 formal verification backend and kernel-checked prover for conform models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+conform-core = { path = "../conform-core" }
+conform-proto = { path = "../conform-proto" }
+conform-verify = { path = "../conform-verify" }
+serde.workspace = true
+serde_json.workspace = true

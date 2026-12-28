@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package t;
+
+import "conform/options.proto";
+
+message Task {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    DONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  bool urgent = 2;
+}
+
+service T {
+  rpc Make(MakeRequest) returns (MakeResponse) {
+    option (conform.method).action = { output: "Task.OPEN" set: { field: "task.urgent" to: "false" } };
+  }
+  rpc Flag(TaskRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Task.OPEN"
+      output: "Task.OPEN"
+      guard: "!task.urgent"
+      set: { field: "task.urgent" to: "true" }
+    };
+  }
+  rpc Finish(TaskRequest) returns (Empty) {
+    option (conform.method).action = { input: "Task.OPEN" output: "Task.DONE" };
+  }
+}
+
+message MakeRequest {}
+
+message MakeResponse {
+  string task_id = 1;
+}
+
+message TaskRequest {
+  string task_id = 1;
+}
+
+message Empty {}

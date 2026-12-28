@@ -1,0 +1,92 @@
+// `Lapse` comes a moment after `FireX`, so a caller of `Win` has to be faster than that.
+syntax = "proto3";
+package called;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message X {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+    X1 = 2 [(conform.state) = {
+      leave_by: "this.since + duration('1h')"
+      on_leave_by: "Steps.FireX"
+    }];
+    X2 = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+  string y_id = 3 [(conform.field).reference = "Y"];
+}
+
+message Y {
+  enum State {
+    UNSPECIFIED = 0;
+    IDLE = 1;
+    Y1 = 2 [(conform.state) = {
+      leave_by: "this.since + duration('1h')"
+      on_leave_by: "Steps.Lapse"
+    }];
+    Y2 = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = {
+      output: ["Y.IDLE", "X.IDLE"]
+      set: { field: "y.since" to: "event.time" }
+      set: { field: "x.since" to: "event.time" }
+      set: { field: "x.y_id" to: "request.y_id" }
+    };
+  }
+  rpc SetX(SetXRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "X.IDLE"
+      output: "X.X1"
+      set: { field: "x.since" to: "event.time" }
+    };
+  }
+  rpc SetY(SetYRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: ["X.X1", "Y.IDLE"]
+      output: ["X.X1", "Y.Y1"]
+      guard: "x.y_id == y.id"
+      set: { field: "y.since" to: "event.time" }
+    };
+  }
+  rpc FireX(FireXRequest) returns (Empty) {
+    option (conform.method).action = { input: "X.X1" output: "X.X2" };
+  }
+  rpc Lapse(LapseRequest) returns (Empty) {
+    option (conform.method).action = { input: "Y.Y1" output: "Y.Y2" };
+  }
+  rpc Win(WinRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: ["X.X2", "Y.Y1"]
+      output: ["X.END", "Y.END"]
+      guard: "x.y_id == y.id"
+    };
+  }
+  rpc Reset(ResetRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: ["X.X2", "Y.Y2"]
+      output: ["X.IDLE", "Y.IDLE"]
+      guard: "x.y_id == y.id"
+    };
+  }
+}
+message Empty {}
+message MakeRequest { string y_id = 1; string x_id = 2; }
+message SetXRequest { string x_id = 1; }
+message SetYRequest { string x_id = 1; string y_id = 2; }
+message FireXRequest { string x_id = 1; }
+message LapseRequest { string y_id = 1; }
+message WinRequest { string x_id = 1; string y_id = 2; }
+message ResetRequest { string x_id = 1; string y_id = 2; }

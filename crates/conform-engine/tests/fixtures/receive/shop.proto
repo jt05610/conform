@@ -1,0 +1,24 @@
+// The composite: a sale in `sales` is taken by `stock`, the first of its two receivers that accepts it.
+syntax = "proto3";
+
+package shop.v1;
+
+import "conform/options.proto";
+import "sales.proto";
+import "stock.proto";
+
+option (conform.file).channel = {
+  from: "sales.v1.Sold"
+  to: ["stock.v1.Stock.TakeSmall", "stock.v1.Stock.TakeBulk"]
+};
+
+option (conform.file).channel = {
+  from: "sales.v1.Sold"
+  to: "stock.v1.Stock.Record"
+};
+
+service Shop {
+  rpc Sell(sales.v1.SellRequest) returns (sales.v1.SellResponse) {
+    option (conform.method).forward = "sales.v1.Sales.Sell";
+  }
+}

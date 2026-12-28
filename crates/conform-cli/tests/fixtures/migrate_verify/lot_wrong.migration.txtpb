@@ -1,0 +1,10 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# conform-cli tests/fixtures/migrate_verify/lot_wrong.migration: a wrong factor on one attribute
+# breaks conservation.
+type {
+  name: "Lot"
+  field { name: "orig" value: "old.orig" }
+  field { name: "qty" value: "old.qty * 10" }
+  field { name: "taken" value: "old.taken" }
+}

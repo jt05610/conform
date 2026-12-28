@@ -1,0 +1,28 @@
+// The sender of the stuck-message examples: each new order says so once, and names a slot.
+syntax = "proto3";
+package stuck.maker.v1;
+import "conform/options.proto";
+import "worker.proto";
+
+message Order {
+  enum State {
+    UNSPECIFIED = 0;
+    PLACED = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+message Placed {
+  string slot_id = 1 [(conform.field).reference = "stuck.worker.v1.Slot"];
+}
+message PlaceRequest {
+  string order_id = 1;
+  string slot_id = 2 [(conform.field).reference = "stuck.worker.v1.Slot"];
+}
+message Empty {}
+
+service Maker {
+  rpc Place(PlaceRequest) returns (Empty) { option (conform.method).action = {
+      output: "Order.PLACED"
+      emit: "stuck.maker.v1.Placed{slot_id: request.slot_id}"
+    }; }
+}

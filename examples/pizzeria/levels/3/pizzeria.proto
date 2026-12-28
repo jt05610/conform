@@ -1,0 +1,17 @@
+// Orders go to the kitchen, and baked pizzas go to the shop.
+syntax = "proto3";
+
+package pizzeria;
+
+import "conform/options.proto";
+import "shop.proto";
+import "kitchen.proto";
+
+option (conform.file).channel = {
+  from: "shop.Ordered"
+  to: "kitchen.Kitchen.AddTicket"
+};
+option (conform.file).channel = {
+  from: "kitchen.PizzaBaked"
+  to: "shop.Shop.Plate"
+};

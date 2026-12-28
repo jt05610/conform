@@ -1,0 +1,47 @@
+// A pizza that knows how often it was stretched and when it last went into something.
+syntax = "proto3";
+package pizza;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message Pizza {
+  enum State {
+    UNSPECIFIED = 0;
+    TOSSED = 1 [(conform.state).interface = true];
+    TOPPED = 2 [(conform.state).interface = true];
+    OUT = 3 [(conform.state) = { interface: true terminal: true }];
+    BURNT = 4 [(conform.state) = { interface: true terminal: true }];
+    BINNED = 5 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+  int64 stretched = 3;
+}
+service Pizzas {
+  rpc Toss(TossRequest) returns (TossResponse) {
+    option (conform.method).action = {
+      output: "Pizza.TOSSED"
+      set: { field: "pizza.since" to: "event.time" }
+      set: { field: "pizza.stretched" to: "0" }
+    };
+  }
+  rpc Top(TopRequest) returns (TopResponse) {
+    option (conform.method).action = { input: "Pizza.TOSSED" output: "Pizza.TOPPED" };
+  }
+  // The pizza stays in the state that it is in.
+  rpc Stretch(StretchRequest) returns (StretchResponse) {
+    option (conform.method).action = {
+      input: "Pizza.TOSSED | Pizza.TOPPED"
+      output: "Pizza.TOSSED | Pizza.TOPPED"
+      guard: "pizza.stretched < 2"
+      set: { field: "pizza.stretched" to: "pizza.stretched + 1" }
+    };
+  }
+  rpc Bin(BinRequest) returns (BinResponse) {
+    option (conform.method).action = { input: "Pizza.TOSSED | Pizza.TOPPED" output: "Pizza.BINNED" };
+  }
+}
+message TossRequest { string pizza_id = 1; }     message TossResponse {}
+message TopRequest { string pizza_id = 1; }      message TopResponse {}
+message StretchRequest { string pizza_id = 1; }  message StretchResponse {}
+message BinRequest { string pizza_id = 1; }      message BinResponse {}

@@ -1,0 +1,19 @@
+// An oven. It does not know what is baked in it.
+syntax = "proto3";
+package oven;
+import "conform/options.proto";
+
+message Oven {
+  enum State {
+    UNSPECIFIED = 0;
+    FREE = 1 [(conform.state).interface = true];
+    OFF = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+service Ovens {
+  rpc TurnOn(TurnOnRequest) returns (TurnOnResponse) { option (conform.method).action = { output: "Oven.FREE" }; }
+  rpc TurnOff(TurnOffRequest) returns (TurnOffResponse) { option (conform.method).action = { input: "Oven.FREE" output: "Oven.OFF" }; }
+}
+message TurnOnRequest { string oven_id = 1; }   message TurnOnResponse {}
+message TurnOffRequest { string oven_id = 1; }  message TurnOffResponse {}

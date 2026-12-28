@@ -1,0 +1,36 @@
+// Subject of the repair run: the tiny package the repair loop is asked to fix.
+syntax = "proto3";
+
+package gadget;
+
+import "conform/options.proto";
+
+message Gadget {
+  enum State {
+    UNSPECIFIED = 0;
+    BUILT = 1;
+    SHIPPED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service GadgetCommands {
+  rpc Build(BuildRequest) returns (BuildResponse) {
+    option (conform.method).action = { output: "Gadget.BUILT(g)" };
+  }
+  rpc Ship(ShipRequest) returns (ShipResponse) {
+    option (conform.method).action = { input: "Gadget.BUILT(g)" output: "Gadget.SHIPPED(g)" };
+  }
+}
+
+message BuildRequest {}
+
+message BuildResponse {
+  string g_id = 1;
+}
+
+message ShipRequest {
+  string g_id = 1;
+}
+
+message ShipResponse {}

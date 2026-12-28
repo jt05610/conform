@@ -1,0 +1,7 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# Old objects start not ready: a closed one cannot reach `done`.
+type {
+  name: "Job"
+  field { name: "ready" value: "false" }
+}

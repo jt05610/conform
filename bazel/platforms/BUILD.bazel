@@ -1,0 +1,11 @@
+# To build the Linux programs as they are released, from Linux or macOS:
+#   bazel build --platforms=//bazel/platforms:linux_x86_64 //crates/conform-cli:conform
+platform(
+    name = "linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        "@zig_sdk//libc:gnu.2.28",
+    ],
+    visibility = ["//visibility:public"],
+)

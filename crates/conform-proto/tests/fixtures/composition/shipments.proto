@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package shipments.v1;
+
+import "conform/options.proto";
+
+message Shipment {
+  enum State {
+    UNSPECIFIED = 0;
+    SCHEDULED = 1;
+    SENT = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 weight = 2;
+}
+
+message ShipmentSent {
+  string shipment_id = 1;
+}
+
+service Shipments {
+  rpc Schedule(ScheduleRequest) returns (ScheduleResponse) {
+    option (conform.method).action = {
+      output: "Shipment.SCHEDULED"
+      set: { field: "shipment.weight" to: "request.weight" }
+    };
+  }
+  rpc Dispatch(DispatchRequest) returns (DispatchResponse) {
+    option (conform.method).action = {
+      input: "Shipment.SCHEDULED"
+      output: "Shipment.SENT"
+      emit: "shipments.v1.ShipmentSent{shipment_id: request.shipment_id}"
+    };
+  }
+}
+
+message ScheduleRequest {
+  int64 weight = 2;
+}
+message ScheduleResponse {
+  string shipment_id = 1;
+}
+message DispatchRequest {
+  string shipment_id = 1;
+}
+message DispatchResponse {}

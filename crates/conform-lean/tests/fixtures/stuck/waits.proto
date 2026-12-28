@@ -1,0 +1,22 @@
+// Accepted: the message may arrive before the slot exists or is ready, and the way there stays open.
+syntax = "proto3";
+package stuck.worker.v1;
+import "conform/options.proto";
+
+message Slot {
+  enum State {
+    UNSPECIFIED = 0;
+    NEW = 1;
+    READY = 2;
+    TAKEN = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+message SlotRequest { string slot_id = 1; }
+message Empty {}
+
+service Worker {
+  rpc Open(SlotRequest) returns (Empty) { option (conform.method).action = { output: "Slot.NEW" }; }
+  rpc Ready(SlotRequest) returns (Empty) { option (conform.method).action = { input: "Slot.NEW" output: "Slot.READY" }; }
+  rpc Take(SlotRequest) returns (Empty) { option (conform.method).action = { input: "Slot.READY" output: "Slot.READY" }; }
+}

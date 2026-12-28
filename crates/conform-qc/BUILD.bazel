@@ -1,0 +1,26 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+exports_files(["Cargo.toml"])
+
+rust_library(
+    name = "conform_qc",
+    srcs = ["src/lib.rs"],
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@conform_crates//:proc-macro2",
+        "@conform_crates//:sqlparser",
+        "@conform_crates//:syn",
+    ],
+)
+
+rust_test(
+    name = "laws",
+    srcs = ["tests/laws.rs"],
+    data = ["//:Cargo.toml"],
+    edition = "2021",
+    rustc_env = {"CARGO_MANIFEST_DIR": "crates/conform-qc"},
+    # external: it scans the tree, which Bazel cannot see, so it has to run every time.
+    tags = ["no-sandbox", "no-cache", "external"],
+    deps = [":conform_qc"],
+)

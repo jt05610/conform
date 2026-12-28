@@ -1,0 +1,23 @@
+// A pizza, from the dough to the plate. It does not know that there are ovens.
+syntax = "proto3";
+package pizza;
+import "conform/options.proto";
+
+message Pizza {
+  enum State {
+    UNSPECIFIED = 0;
+    TOSSED = 1;
+    TOPPED = 2 [(conform.state).interface = true];
+    OUT = 3 [(conform.state).interface = true];
+    PLATED = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+service Pizzas {
+  rpc Toss(TossRequest) returns (TossResponse) { option (conform.method).action = { output: "Pizza.TOSSED" }; }
+  rpc Top(TopRequest) returns (TopResponse) { option (conform.method).action = { input: "Pizza.TOSSED" output: "Pizza.TOPPED" }; }
+  rpc Plate(PlateRequest) returns (PlateResponse) { option (conform.method).action = { input: "Pizza.OUT" output: "Pizza.PLATED" }; }
+}
+message TossRequest { string pizza_id = 1; }   message TossResponse {}
+message TopRequest { string pizza_id = 1; }    message TopResponse {}
+message PlateRequest { string pizza_id = 1; }  message PlateResponse {}

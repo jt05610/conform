@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: If you use Conform in your work, please cite it.
+type: software
+title: Conform
+authors:
+  - given-names: Jonathan
+    family-names: Taylor
+license: Apache-2.0
+repository-code: https://github.com/jt05610/conform
+references:
+  - type: thesis
+    thesis-type: PhD thesis
+    title: Devices and software for gene delivery to the retina
+    authors:
+      - given-names: Jonathan Ross
+        family-names: Taylor
+    institution:
+      name: University of Colorado Anschutz Medical Campus
+    year: 2024
+    url: https://digitalcollections.cuanschutz.edu/downloads/jw934-p0q32/CUHSLETD_M423.pdf

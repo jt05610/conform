@@ -1,0 +1,43 @@
+syntax = "proto3";
+package orders;
+import "bills.proto";
+import "conform/options.proto";
+
+message Order {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    DONE = 2 [(conform.state).terminal = true];
+    NEW = 9 [(conform.state).interface = true];
+  }
+  string bill_id = 2 [(conform.field).reference = "bills.Bill"];
+  State state = 1;
+}
+message Placed {
+  string bill_id = 1 [(conform.field).reference = "bills.Bill"];
+}
+message Confirmed {
+  string bill_id = 1 [(conform.field).reference = "bills.Bill"];
+}
+
+service Orders {
+  rpc Place(OrderRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Order.NEW"
+      output: "Order.OPEN"
+      emit: "orders.Placed{bill_id: order.bill_id}"
+    };
+  }
+  rpc Drop(OrderRequest) returns (Empty) {
+    option (conform.method).action = { input: "Order.OPEN" output: "Order.DONE" };
+  }
+  rpc Rush(OrderRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Order.NEW"
+      output: "Order.DONE"
+      emit: "orders.Confirmed{bill_id: order.bill_id}"
+    };
+  }
+}
+message OrderRequest { string order_id = 1; }
+message Empty {}

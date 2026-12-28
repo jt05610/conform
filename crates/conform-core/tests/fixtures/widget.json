@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "name": "fixture",
+  "net_id": "net",
+  "object_types": [
+    {
+      "name": "Widget"
+    },
+    {
+      "name": "Gadget"
+    }
+  ],
+  "places": [
+    {
+      "id": "WNew",
+      "state": "new",
+      "place_type": [
+        "Widget"
+      ]
+    },
+    {
+      "id": "WShipped",
+      "state": "shipped",
+      "place_type": [
+        "Widget"
+      ]
+    },
+    {
+      "id": "GNew",
+      "state": "new",
+      "place_type": [
+        "Gadget"
+      ]
+    },
+    {
+      "id": "GPassed",
+      "state": "passed",
+      "place_type": [
+        "Gadget"
+      ]
+    },
+    {
+      "id": "GScrapped",
+      "state": "scrapped",
+      "place_type": [
+        "Gadget"
+      ]
+    },
+    {
+      "id": "GShipped",
+      "state": "shipped",
+      "place_type": [
+        "Gadget"
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "Build",
+      "activity": "Build",
+      "arc_variables": [
+        {
+          "name": "gadgets",
+          "object_type": "Gadget",
+          "min": 1,
+          "max": 3
+        },
+        {
+          "name": "widget",
+          "object_type": "Widget",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "build-w",
+          "direction": "output",
+          "place": "WNew",
+          "variables": [
+            "widget"
+          ]
+        },
+        {
+          "id": "build-g",
+          "direction": "output",
+          "place": "GNew",
+          "variables": [
+            "gadgets"
+          ]
+        }
+      ],
+      "creates": [
+        "widget",
+        "gadgets"
+      ]
+    },
+    {
+      "id": "Pass",
+      "activity": "Pass",
+      "arc_variables": [
+        {
+          "name": "gadget",
+          "object_type": "Gadget",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "pass-in",
+          "direction": "input",
+          "place": "GNew",
+          "variables": [
+            "gadget"
+          ]
+        },
+        {
+          "id": "pass-out",
+          "direction": "output",
+          "place": "GPassed",
+          "variables": [
+            "gadget"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "Scrap",
+      "activity": "Scrap",
+      "arc_variables": [
+        {
+          "name": "gadget",
+          "object_type": "Gadget",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "scrap-in",
+          "direction": "input",
+          "place": "GNew",
+          "variables": [
+            "gadget"
+          ]
+        },
+        {
+          "id": "scrap-out",
+          "direction": "output",
+          "place": "GScrapped",
+          "variables": [
+            "gadget"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "Ship",
+      "activity": "Ship",
+      "arc_variables": [
+        {
+          "name": "gadgets",
+          "object_type": "Gadget",
+          "min": 1,
+          "max": 3
+        },
+        {
+          "name": "widget",
+          "object_type": "Widget",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "ship-w-in",
+          "direction": "input",
+          "place": "WNew",
+          "variables": [
+            "widget"
+          ]
+        },
+        {
+          "id": "ship-g-in",
+          "direction": "input",
+          "place": "GPassed",
+          "variables": [
+            "gadgets"
+          ]
+        },
+        {
+          "id": "ship-w-out",
+          "direction": "output",
+          "place": "WShipped",
+          "variables": [
+            "widget"
+          ]
+        },
+        {
+          "id": "ship-g-out",
+          "direction": "output",
+          "place": "GShipped",
+          "variables": [
+            "gadgets"
+          ]
+        }
+      ],
+      "creates": []
+    }
+  ],
+  "completion": {
+    "terminal_places": [
+      "WShipped",
+      "GShipped",
+      "GScrapped"
+    ]
+  }
+}

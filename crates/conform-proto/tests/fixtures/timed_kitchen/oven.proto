@@ -1,0 +1,32 @@
+// An oven that turns itself off when nobody uses it for two hours.
+syntax = "proto3";
+package oven;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message Oven {
+  enum State {
+    UNSPECIFIED = 0;
+    FREE = 1 [(conform.state) = {
+      interface: true
+      leave_by: "this.idle_since + duration('2h')"
+      on_leave_by: "Ovens.Idle"
+    }];
+    OFF = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp idle_since = 2;
+}
+service Ovens {
+  rpc TurnOn(TurnOnRequest) returns (TurnOnResponse) {
+    option (conform.method).action = {
+      output: "Oven.FREE"
+      set: { field: "oven.idle_since" to: "event.time" }
+    };
+  }
+  rpc Idle(IdleRequest) returns (IdleResponse) {
+    option (conform.method).action = { input: "Oven.FREE" output: "Oven.OFF" };
+  }
+}
+message TurnOnRequest { string oven_id = 1; }  message TurnOnResponse {}
+message IdleRequest { string oven_id = 1; }    message IdleResponse {}

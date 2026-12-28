@@ -1,0 +1,50 @@
+syntax = "proto3";
+package bills;
+import "conform/options.proto";
+
+message Bill {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    PAID = 2 [(conform.state).terminal = true];
+    WAITING = 9 [(conform.state).interface = true];
+  }
+  string order_id = 2 [(conform.field).reference = "orders.Order"];
+  State state = 1;
+}
+message Objected {
+  string order_id = 1 [(conform.field).reference = "orders.Order"];
+}
+
+service Bills {
+  rpc Object(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Bill.WAITING"
+      output: "Bill.OPEN"
+      emit: "bills.Objected{order_id: bill.order_id}"
+    };
+  }
+  rpc ObjectAgain(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Bill.OPEN"
+      output: "Bill.OPEN"
+      emit: "bills.Objected{order_id: bill.order_id}"
+    };
+  }
+  rpc Forget(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.WAITING | Bill.PAID" output: "Bill.WAITING | Bill.PAID" };
+  }
+  rpc Pay(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.OPEN" output: "Bill.PAID" };
+  }
+  // The proof does not know that an order sends this once.
+  rpc LatePlaced(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.OPEN | Bill.PAID" output: "Bill.OPEN | Bill.PAID" };
+  }
+  // The proof does not know that an order sends this once.
+  rpc LateShipped(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.WAITING | Bill.PAID" output: "Bill.WAITING | Bill.PAID" };
+  }
+}
+message BillRequest { string bill_id = 1; }
+message Empty {}

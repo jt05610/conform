@@ -1,0 +1,10 @@
+# proto-file: conform/options.proto
+# proto-message: conform.Migration
+# conform-engine tests/fixtures/mig_v1_to_v2.migration.
+type {
+  name: "Item"
+  state { from: "archived" to: "removed" }
+  field { name: "held" value: "old.reserved * 2" }
+  field { name: "tag" value: "10" }
+  drop_field: "batch"
+}

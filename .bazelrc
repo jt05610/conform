@@ -1,0 +1,15 @@
+common --enable_bzlmod
+common --noenable_workspace
+# No implicit __init__.py creation by py_* rules (rules_python #2945); packages ship real ones.
+common --incompatible_default_to_explicit_init_py
+
+# --config=lint: clippy and rustfmt as cached actions on the workspace's Rust targets (all targets,
+# tests included, warnings denied), the Bazel counterpart of `cargo clippy --all-targets -D warnings`
+# and `cargo fmt --check`.
+build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:lint --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:lint --output_groups=+clippy_checks,+rustfmt_checks
+build:lint --@rules_rust//rust/settings:clippy_flags=-D,warnings
+
+# Developer overrides (e.g. --override_module=...): put them in .bazelrc.local.
+try-import %workspace%/.bazelrc.local

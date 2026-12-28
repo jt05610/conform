@@ -1,0 +1,314 @@
+{
+  "schema_version": 1,
+  "name": "fixture",
+  "net_id": "net",
+  "object_types": [
+    {
+      "name": "Ticket"
+    },
+    {
+      "name": "Agent"
+    }
+  ],
+  "places": [
+    {
+      "id": "TOpen",
+      "state": "open",
+      "place_type": [
+        "Ticket"
+      ]
+    },
+    {
+      "id": "TActive",
+      "state": "active",
+      "place_type": [
+        "Ticket"
+      ]
+    },
+    {
+      "id": "TDone",
+      "state": "done",
+      "place_type": [
+        "Ticket"
+      ]
+    },
+    {
+      "id": "AIdle",
+      "state": "idle",
+      "place_type": [
+        "Agent"
+      ]
+    },
+    {
+      "id": "ABusy",
+      "state": "busy",
+      "place_type": [
+        "Agent"
+      ]
+    },
+    {
+      "id": "ARetired",
+      "state": "retired",
+      "place_type": [
+        "Agent"
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "Open",
+      "activity": "Open",
+      "arc_variables": [
+        {
+          "name": "ticket",
+          "object_type": "Ticket",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "open-t",
+          "direction": "output",
+          "place": "TOpen",
+          "variables": [
+            "ticket"
+          ]
+        }
+      ],
+      "creates": [
+        "ticket"
+      ]
+    },
+    {
+      "id": "Staff",
+      "activity": "Staff",
+      "arc_variables": [
+        {
+          "name": "agent",
+          "object_type": "Agent",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "staff-a",
+          "direction": "output",
+          "place": "AIdle",
+          "variables": [
+            "agent"
+          ]
+        }
+      ],
+      "creates": [
+        "agent"
+      ]
+    },
+    {
+      "id": "Assign",
+      "activity": "Assign",
+      "arc_variables": [
+        {
+          "name": "agent",
+          "object_type": "Agent",
+          "min": 1,
+          "max": 1
+        },
+        {
+          "name": "ticket",
+          "object_type": "Ticket",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "assign-t-in",
+          "direction": "input",
+          "place": "TOpen",
+          "variables": [
+            "ticket"
+          ]
+        },
+        {
+          "id": "assign-a-in",
+          "direction": "input",
+          "place": "AIdle",
+          "variables": [
+            "agent"
+          ]
+        },
+        {
+          "id": "assign-t-out",
+          "direction": "output",
+          "place": "TActive",
+          "variables": [
+            "ticket"
+          ]
+        },
+        {
+          "id": "assign-a-out",
+          "direction": "output",
+          "place": "ABusy",
+          "variables": [
+            "agent"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "Resolve",
+      "activity": "Resolve",
+      "arc_variables": [
+        {
+          "name": "agent",
+          "object_type": "Agent",
+          "min": 1,
+          "max": 1
+        },
+        {
+          "name": "ticket",
+          "object_type": "Ticket",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "resolve-t-in",
+          "direction": "input",
+          "place": "TActive",
+          "variables": [
+            "ticket"
+          ]
+        },
+        {
+          "id": "resolve-a-in",
+          "direction": "input",
+          "place": "ABusy",
+          "variables": [
+            "agent"
+          ]
+        },
+        {
+          "id": "resolve-t-out",
+          "direction": "output",
+          "place": "TDone",
+          "variables": [
+            "ticket"
+          ]
+        },
+        {
+          "id": "resolve-a-out",
+          "direction": "output",
+          "place": "AIdle",
+          "variables": [
+            "agent"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "Fork",
+      "activity": "Fork",
+      "arc_variables": [
+        {
+          "name": "ticket",
+          "object_type": "Ticket",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "fork-in",
+          "direction": "input",
+          "place": "TOpen",
+          "variables": [
+            "ticket"
+          ]
+        },
+        {
+          "id": "fork-done",
+          "direction": "output",
+          "place": "TDone",
+          "variables": [
+            "ticket"
+          ]
+        },
+        {
+          "id": "fork-active",
+          "direction": "output",
+          "place": "TActive",
+          "variables": [
+            "ticket"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "Drop",
+      "activity": "Drop",
+      "arc_variables": [
+        {
+          "name": "ticket",
+          "object_type": "Ticket",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "drop-in",
+          "direction": "input",
+          "place": "TOpen",
+          "variables": [
+            "ticket"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "Retire",
+      "activity": "Retire",
+      "arc_variables": [
+        {
+          "name": "agent",
+          "object_type": "Agent",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "Retire.agent.in",
+          "direction": "input",
+          "place": "AIdle",
+          "variables": [
+            "agent"
+          ]
+        },
+        {
+          "id": "Retire.agent.out",
+          "direction": "output",
+          "place": "ARetired",
+          "variables": [
+            "agent"
+          ]
+        }
+      ],
+      "creates": []
+    }
+  ],
+  "completion": {
+    "terminal_places": [
+      "TDone",
+      "ARetired"
+    ]
+  }
+}

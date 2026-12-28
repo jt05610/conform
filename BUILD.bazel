@@ -1,0 +1,1 @@
+exports_files(["Cargo.toml", "MODULE.bazel", "Cargo.lock", "cargo-bazel-lock.json", "README.md"])

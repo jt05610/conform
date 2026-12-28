@@ -1,0 +1,35 @@
+// It takes eight things to end one that is in `b`.
+syntax = "proto3";
+package eight;
+import "conform/options.proto";
+
+message T {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    C = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "T.A(x)" };
+  }
+  rpc PairA(PairARequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.A(x)", "T.A(y)"] output: ["T.B(x)", "T.END(y)"] };
+  }
+  rpc PairB(PairBRequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.B(x)", "T.B(y)"] output: ["T.C(x)", "T.END(y)"] };
+  }
+  rpc PairC(PairCRequest) returns (Empty) {
+    option (conform.method).action = { input: ["T.C(x)", "T.C(y)"] output: ["T.END(x)", "T.END(y)"] };
+  }
+}
+message Empty {}
+message MakeRequest { string x_id = 1; }
+message PairARequest { string x_id = 1; string y_id = 2; }
+message PairBRequest { string x_id = 1; string y_id = 2; }
+message PairCRequest { string x_id = 1; string y_id = 2; }

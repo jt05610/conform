@@ -1,0 +1,33 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+exports_files(["Cargo.toml"])
+
+rust_library(
+    name = "conform_server",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = ["//proto/conform:v1/history.proto"],
+    crate_name = "conform_server",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@conform_crates//:postgres",
+        "@conform_crates//:prost-reflect",
+        "@conform_crates//:protox-parse",
+        "@conform_crates//:serde_json",
+        "@conform_crates//:tokio",
+        "@conform_crates//:tonic",
+        "@conform_crates//:tonic-reflection",
+        "//crates/conform-core",
+        "//crates/conform-engine",
+    ],
+)
+
+alias(name = "conform-server", actual = ":conform_server", visibility = ["//visibility:public"])
+
+# The server as a whole is tested through the program: crates/conform-cli/tests/serve.rs.
+rust_test(
+    name = "conform_server_unit",
+    size = "small",
+    crate = ":conform_server",
+    edition = "2021",
+)

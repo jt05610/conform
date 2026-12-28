@@ -1,0 +1,67 @@
+syntax = "proto3";
+package bills;
+import "conform/options.proto";
+
+message Bill {
+  enum State {
+    UNSPECIFIED = 0;
+    B1 = 1;
+    B2 = 2;
+    B3 = 3;
+    B4 = 4;
+    READY = 5;
+    SENT = 6 [(conform.state).terminal = true];
+    WAITING = 9 [(conform.state).interface = true];
+  }
+  State state = 1;
+}
+
+service Bills {
+  rpc Start(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.WAITING" output: "Bill.B1" };
+  }
+  rpc Stop(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.READY" output: "Bill.SENT" };
+  }
+  rpc Go1(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "Bill.B1"
+      output: "Bill.B2"
+    };
+  }
+  rpc Go2(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "Bill.B2"
+      output: "Bill.B3"
+    };
+  }
+  rpc Go3(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "Bill.B3"
+      output: "Bill.B4"
+    };
+  }
+  rpc Go4(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "Bill.B4"
+      output: "Bill.READY"
+    };
+  }
+  // The proof does not know that an order sends this once.
+  rpc LateStart(BillRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Bill.B1 | Bill.B2 | Bill.B3 | Bill.B4 | Bill.READY | Bill.SENT"
+      output: "Bill.B1 | Bill.B2 | Bill.B3 | Bill.B4 | Bill.READY | Bill.SENT"
+    };
+  }
+  // The proof does not know that an order sends this once.
+  rpc LateStop(BillRequest) returns (Empty) {
+    option (conform.method).action = { input: "Bill.WAITING | Bill.SENT" output: "Bill.WAITING | Bill.SENT" };
+  }
+}
+message BillRequest { string bill_id = 1; }
+message Empty {}

@@ -1,0 +1,61 @@
+// A shipment holds the id of its order (a reference attribute) and sends it when it leaves.
+syntax = "proto3";
+
+package refs.v1;
+
+import "conform/options.proto";
+
+message Order {
+  enum State {
+    UNSPECIFIED = 0;
+    PLACED = 1 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Shipment {
+  enum State {
+    UNSPECIFIED = 0;
+    SCHEDULED = 1;
+    SENT = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string order_id = 2 [(conform.field).reference = "refs.v1.Order"];
+}
+
+message ShipmentSent {
+  string order_id = 1 [(conform.field).reference = "refs.v1.Order"];
+}
+
+service Shipments {
+  rpc Place(PlaceRequest) returns (PlaceResponse) {
+    option (conform.method).action = { output: "Order.PLACED" };
+  }
+  rpc Schedule(ScheduleRequest) returns (ScheduleResponse) {
+    option (conform.method).action = {
+      output: "Shipment.SCHEDULED"
+      set: { field: "shipment.order_id" to: "request.order_id" }
+    };
+  }
+  rpc Dispatch(DispatchRequest) returns (DispatchResponse) {
+    option (conform.method).action = {
+      input: "Shipment.SCHEDULED"
+      output: "Shipment.SENT"
+      emit: "refs.v1.ShipmentSent{order_id: shipment.order_id}"
+    };
+  }
+}
+
+message PlaceRequest {
+  string order_id = 1;
+}
+message PlaceResponse {}
+message ScheduleRequest {
+  string shipment_id = 1;
+  string order_id = 2 [(conform.field).reference = "refs.v1.Order"];
+}
+message ScheduleResponse {}
+message DispatchRequest {
+  string shipment_id = 1;
+}
+message DispatchResponse {}

@@ -1,0 +1,47 @@
+load("//bazel:rust_tests.bzl", "conform_rust_tests", "test_data")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+exports_files(["Cargo.toml"])
+
+exports_files(["tests/common/mod.rs"])
+
+filegroup(
+    name = "test_data",
+    srcs = test_data(),
+    visibility = ["//visibility:public"],
+)
+
+_DEPS = [
+    "@conform_crates//:prost-reflect",
+    "@conform_crates//:serde",
+    "@conform_crates//:serde_json",
+    "@conform_crates//:sha2",
+    "@conform_crates//:thiserror",
+    "//crates/conform-core",
+]
+
+rust_library(
+    name = "conform_proto",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = glob(["src/**"], exclude = ["src/**/*.rs"], allow_empty = True),
+    crate_name = "conform_proto",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = _DEPS,
+)
+
+alias(name = "conform-proto", actual = ":conform_proto", visibility = ["//visibility:public"])
+
+conform_rust_tests(
+    crate = ":conform_proto",
+    deps = _DEPS,
+    proto = True,
+    extra_data = {"dot": [
+        "//crates/conform-engine:test_data",
+        "//crates/conform-cli:test_data",
+        "//crates/conform-lean:draw_test_data",
+    ], "composition": ["//crates/conform-engine:test_data"], "bool_fields": ["//crates/conform-engine:test_data"], "many_services": ["//crates/conform-engine:test_data"], "migration_txtpb": [
+        "//crates/conform-cli:test_data",
+        "//crates/conform-engine:test_data",
+    ]},
+)

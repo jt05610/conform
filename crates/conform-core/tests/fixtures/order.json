@@ -1,0 +1,220 @@
+{
+  "schema_version": 1,
+  "name": "order-fulfillment",
+  "net_id": "order-net",
+  "object_types": [
+    {
+      "name": "Order"
+    },
+    {
+      "name": "Item"
+    }
+  ],
+  "places": [
+    {
+      "id": "OrderCreated",
+      "state": "created",
+      "place_type": [
+        "Order"
+      ]
+    },
+    {
+      "id": "OrderPaid",
+      "state": "paid",
+      "place_type": [
+        "Order"
+      ]
+    },
+    {
+      "id": "OrderShipped",
+      "state": "shipped",
+      "place_type": [
+        "Order"
+      ]
+    },
+    {
+      "id": "ItemCreated",
+      "state": "created",
+      "place_type": [
+        "Item"
+      ]
+    },
+    {
+      "id": "ItemPacked",
+      "state": "packed",
+      "place_type": [
+        "Item"
+      ]
+    },
+    {
+      "id": "ItemShipped",
+      "state": "shipped",
+      "place_type": [
+        "Item"
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "CreateOrder",
+      "activity": "CreateOrder",
+      "arc_variables": [
+        {
+          "name": "items",
+          "object_type": "Item",
+          "min": 1,
+          "max": 3
+        },
+        {
+          "name": "order",
+          "object_type": "Order",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "create-order",
+          "direction": "output",
+          "place": "OrderCreated",
+          "variables": [
+            "order"
+          ]
+        },
+        {
+          "id": "create-items",
+          "direction": "output",
+          "place": "ItemCreated",
+          "variables": [
+            "items"
+          ]
+        }
+      ],
+      "creates": [
+        "order",
+        "items"
+      ]
+    },
+    {
+      "id": "PayOrder",
+      "activity": "PayOrder",
+      "arc_variables": [
+        {
+          "name": "order",
+          "object_type": "Order",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "pay-input",
+          "direction": "input",
+          "place": "OrderCreated",
+          "variables": [
+            "order"
+          ]
+        },
+        {
+          "id": "pay-output",
+          "direction": "output",
+          "place": "OrderPaid",
+          "variables": [
+            "order"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "PackItem",
+      "activity": "PackItem",
+      "arc_variables": [
+        {
+          "name": "items",
+          "object_type": "Item",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "pack-input",
+          "direction": "input",
+          "place": "ItemCreated",
+          "variables": [
+            "items"
+          ]
+        },
+        {
+          "id": "pack-output",
+          "direction": "output",
+          "place": "ItemPacked",
+          "variables": [
+            "items"
+          ]
+        }
+      ],
+      "creates": []
+    },
+    {
+      "id": "ShipOrder",
+      "activity": "ShipOrder",
+      "arc_variables": [
+        {
+          "name": "items",
+          "object_type": "Item",
+          "min": 1,
+          "max": 3
+        },
+        {
+          "name": "order",
+          "object_type": "Order",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "arcs": [
+        {
+          "id": "ship-order-input",
+          "direction": "input",
+          "place": "OrderPaid",
+          "variables": [
+            "order"
+          ]
+        },
+        {
+          "id": "ship-items-input",
+          "direction": "input",
+          "place": "ItemPacked",
+          "variables": [
+            "items"
+          ]
+        },
+        {
+          "id": "ship-order-output",
+          "direction": "output",
+          "place": "OrderShipped",
+          "variables": [
+            "order"
+          ]
+        },
+        {
+          "id": "ship-items-output",
+          "direction": "output",
+          "place": "ItemShipped",
+          "variables": [
+            "items"
+          ]
+        }
+      ],
+      "creates": []
+    }
+  ],
+  "completion": {
+    "terminal_places": [
+      "OrderShipped",
+      "ItemShipped"
+    ]
+  }
+}

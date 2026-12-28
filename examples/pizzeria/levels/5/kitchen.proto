@@ -1,0 +1,183 @@
+// Dough, sauce and cheese become a pizza. One rule: an oven bakes one pizza at a time.
+syntax = "proto3";
+
+package kitchen;
+
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+// An order, as the kitchen sees it.
+message Ticket {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    TAKEN = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Dough {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    USED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Sauce {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    USED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Cheese {
+  enum State {
+    UNSPECIFIED = 0;
+    READY = 1;
+    USED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Oven {
+  enum State {
+    UNSPECIFIED = 0;
+    FREE = 1;
+    FIRE = 2;
+    OFF = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message Pizza {
+  enum State {
+    UNSPECIFIED = 0;
+    TOSSED = 1;
+    SAUCED = 2;
+    TOPPED = 3;
+    OUT = 4 [(conform.state).terminal = true];
+    BURNT = 5 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+// A pizza in an oven: one pizza, and one oven that nothing else can use.
+message Baking {
+  option (conform.message).place = {
+    leave_by: "pizza.since + duration('8m')"
+    on_leave_by: "Kitchen.Ding"
+  };
+  string pizza_id = 1 [(conform.field).reference = "Pizza"];
+  string oven_id = 2 [(conform.field).reference = "Oven"];
+}
+
+// Out of the oven within two minutes, or it burns.
+message Done {
+  option (conform.message).place = {
+    leave_by: "pizza.since + duration('2m')"
+    on_leave_by: "Kitchen.Burn"
+  };
+  string pizza_id = 1 [(conform.field).reference = "Pizza"];
+  string oven_id = 2 [(conform.field).reference = "Oven"];
+}
+
+message PizzaBaked {
+  string pizza_id = 1 [(conform.field).reference = "Pizza"];
+}
+
+service Kitchen {
+  rpc AddTicket(AddTicketRequest) returns (AddTicketResponse) {
+    option (conform.method).action = { output: "Ticket.OPEN" };
+  }
+  rpc Unpack(UnpackRequest) returns (UnpackResponse) {
+    option (conform.method).action = { output: ["Dough.READY", "Sauce.READY", "Cheese.READY"] };
+  }
+  // No pizza without an order.
+  rpc Toss(TossRequest) returns (TossResponse) {
+    option (conform.method).action = {
+      input: ["Ticket.OPEN", "Dough.READY"]
+      output: ["Ticket.TAKEN", "Dough.USED", "Pizza.TOSSED"]
+      set: { field: "pizza.since" to: "event.time" }
+    };
+  }
+  // The sauce goes on before the cheese.
+  rpc AddSauce(AddSauceRequest) returns (AddSauceResponse) {
+    option (conform.method).action = {
+      input: ["Sauce.READY", "Pizza.TOSSED"]
+      output: ["Sauce.USED", "Pizza.SAUCED"]
+    };
+  }
+  rpc AddCheese(AddCheeseRequest) returns (AddCheeseResponse) {
+    option (conform.method).action = {
+      input: ["Cheese.READY", "Pizza.SAUCED"]
+      output: ["Cheese.USED", "Pizza.TOPPED"]
+    };
+  }
+  rpc TurnOn(TurnOnRequest) returns (TurnOnResponse) {
+    option (conform.method).action = { output: "Oven.FREE" };
+  }
+  rpc Bake(BakeRequest) returns (BakeResponse) {
+    option (conform.method).action = {
+      input: ["Pizza.TOPPED", "Oven.FREE"]
+      output: "Baking"
+      set: { field: "pizza.since" to: "event.time" }
+    };
+  }
+  // The timer.
+  rpc Ding(DingRequest) returns (DingResponse) {
+    option (conform.method).action = {
+      input: "Baking"
+      output: "Done"
+      set: { field: "pizza.since" to: "event.time" }
+    };
+  }
+  rpc Burn(BurnRequest) returns (BurnResponse) {
+    option (conform.method).action = {
+      input: "Done"
+      output: ["Pizza.BURNT", "Oven.FIRE"]
+    };
+  }
+  rpc Extinguish(ExtinguishRequest) returns (ExtinguishResponse) {
+    option (conform.method).action = { input: "Oven.FIRE" output: "Oven.FREE" };
+  }
+  rpc TakeOut(TakeOutRequest) returns (TakeOutResponse) {
+    option (conform.method).action = {
+      input: "Done"
+      output: ["Pizza.OUT", "Oven.FREE"]
+      emit: "kitchen.PizzaBaked{pizza_id: request.pizza_id}"
+    };
+  }
+  rpc TurnOff(TurnOffRequest) returns (TurnOffResponse) {
+    option (conform.method).action = { input: "Oven.FREE" output: "Oven.OFF" };
+  }
+}
+
+message AddTicketRequest {}
+message AddTicketResponse { string ticket_id = 1; }
+message UnpackRequest {}
+message UnpackResponse { string dough_id = 1; string sauce_id = 2; string cheese_id = 3; }
+message TossRequest { string ticket_id = 1; string dough_id = 2; string pizza_id = 3; }
+message TossResponse {}
+message AddSauceRequest { string sauce_id = 1; string pizza_id = 2; }
+message AddSauceResponse {}
+message AddCheeseRequest { string cheese_id = 1; string pizza_id = 2; }
+message AddCheeseResponse {}
+message TurnOnRequest { string oven_id = 1; }
+message TurnOnResponse {}
+message BakeRequest { string pizza_id = 1; string oven_id = 2; }
+message BakeResponse {}
+message TakeOutRequest { string pizza_id = 1; string oven_id = 2; }
+message TakeOutResponse {}
+message DingRequest { string pizza_id = 1; string oven_id = 2; }
+message DingResponse {}
+message BurnRequest { string pizza_id = 1; string oven_id = 2; }
+message BurnResponse {}
+message ExtinguishRequest { string oven_id = 1; }
+message ExtinguishResponse {}
+message TurnOffRequest { string oven_id = 1; }
+message TurnOffResponse {}

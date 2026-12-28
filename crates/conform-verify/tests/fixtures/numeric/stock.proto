@@ -1,0 +1,122 @@
+syntax = "proto3";
+
+package stock;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Sale {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    DONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  bool took = 2;
+}
+
+message Lot {
+  option (buf.validate.message).cel = { id: "nonneg" expression: "this.qty >= 0" };
+  option (buf.validate.message).cel = { id: "conserved" expression: "this.orig == this.qty + this.taken" };
+  enum State {
+    UNSPECIFIED = 0;
+    AVAIL = 1;
+    GONE = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  int64 orig = 2 [(conform.field).decimal = 1];
+  int64 qty = 3 [(conform.field).decimal = 1];
+  int64 taken = 4 [(conform.field).decimal = 1];
+}
+
+service StockCommands {
+  rpc MakeLot(MakeLotRequest) returns (MakeLotResponse) {
+    option (conform.method).action = {
+      output: "Lot.AVAIL"
+      guard: "request.amount > 0"
+      set: { field: "lot.orig" to: "request.amount" }
+      set: { field: "lot.qty" to: "request.amount" }
+      set: { field: "lot.taken" to: "0" }
+    };
+  }
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = {
+      output: "Sale.OPEN"
+      set: { field: "sale.took" to: "false" }
+    };
+  }
+  rpc Take(TakeRequest) returns (TakeResponse) {
+    option (conform.method).action = {
+      input: ["Sale.OPEN", "Lot.AVAIL"]
+      output: ["Sale.OPEN", "Lot.AVAIL"]
+      guard: "request.n > 0 && lot.qty > request.n"
+      set: { field: "sale.took" to: "true" }
+      set: { field: "lot.qty" to: "lot.qty - request.n" }
+      set: { field: "lot.taken" to: "lot.taken + request.n" }
+    };
+  }
+  rpc Drain(DrainRequest) returns (DrainResponse) {
+    option (conform.method).action = {
+      input: ["Sale.OPEN", "Lot.AVAIL"]
+      output: ["Sale.OPEN", "Lot.GONE"]
+      guard: "lot.qty <= 20"
+      set: { field: "lot.taken" to: "lot.taken + lot.qty" }
+      set: { field: "lot.qty" to: "lot.qty - lot.qty" }
+    };
+  }
+  rpc Finish(FinishRequest) returns (FinishResponse) {
+    option (conform.method).action = {
+      input: "Sale.OPEN"
+      output: "Sale.DONE"
+      guard: "sale.took"
+    };
+  }
+  rpc Abandon(AbandonRequest) returns (AbandonResponse) {
+    option (conform.method).action = {
+      input: "Sale.OPEN"
+      output: "Sale.DONE"
+      guard: "!sale.took"
+    };
+  }
+}
+
+message MakeLotRequest {
+  int64 amount = 1 [(conform.field).decimal = 1];
+}
+
+message MakeLotResponse {
+  string lot_id = 1;
+}
+
+message OpenRequest {}
+
+message OpenResponse {
+  string sale_id = 1;
+}
+
+message TakeRequest {
+  string sale_id = 1;
+  string lot_id = 2;
+  int64 n = 3 [(conform.field).decimal = 1];
+}
+
+message TakeResponse {}
+
+message DrainRequest {
+  string sale_id = 1;
+  string lot_id = 2;
+}
+
+message DrainResponse {}
+
+message FinishRequest {
+  string sale_id = 1;
+}
+
+message FinishResponse {}
+
+message AbandonRequest {
+  string sale_id = 1;
+}
+
+message AbandonResponse {}

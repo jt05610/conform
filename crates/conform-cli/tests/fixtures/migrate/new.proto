@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package inv.v1;
+
+import "buf/validate/validate.proto";
+import "conform/options.proto";
+
+message Stock {
+  enum State {
+    UNSPECIFIED = 0;
+    COUNTING = 1;
+    TRACKED = 2 [(conform.state).terminal = true];
+  }
+  option (buf.validate.message).cel = { id: "nonnegative" expression: "this.quantity_micros >= 0" };
+  State state = 4;
+  int64 quantity_micros = 1 [(conform.field).decimal = 6];
+}
+
+service Inventory {
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = {
+      output: "Stock.COUNTING"
+      guard: "request.quantity_micros > 0"
+      set: { field: "stock.quantity_micros" to: "request.quantity_micros" }
+    };
+  }
+  rpc Track(TrackRequest) returns (Empty) {
+    option (conform.method).action = { input: "Stock.COUNTING" output: "Stock.TRACKED" };
+  }
+}
+
+message OpenRequest {
+  int64 quantity_micros = 1 [(conform.field).decimal = 6];
+}
+
+message OpenResponse {
+  string stock_id = 1;
+}
+
+message TrackRequest {
+  string stock_id = 1;
+}
+
+message Empty {}

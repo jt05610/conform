@@ -1,0 +1,55 @@
+load("//bazel:rust_tests.bzl", "conform_rust_tests")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+exports_files(["Cargo.toml"])
+
+filegroup(
+    name = "draw_test_data",
+    srcs = glob(["tests/**/*.proto"]),
+    visibility = ["//crates/conform-cli:__pkg__", "//crates/conform-proto:__pkg__"],
+)
+
+rust_library(
+    name = "conform_lean",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "conform_lean",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@conform_crates//:serde",
+        "@conform_crates//:serde_json",
+        "//crates/conform-core",
+        "//crates/conform-proto",
+        "//crates/conform-verify",
+    ],
+)
+
+alias(name = "conform-lean", actual = ":conform_lean", visibility = ["//visibility:public"])
+
+conform_rust_tests(
+    crate = ":conform_lean",
+    deps = [
+        "@conform_crates//:serde",
+        "@conform_crates//:serde_json",
+        "//crates/conform-core",
+        "//crates/conform-proto",
+        "//crates/conform-verify",
+    ],
+    data = [
+        "//crates/conform-engine:test_data",
+        "//crates/conform-proto:test_data",
+        "//crates/conform-verify:test_data",
+    ],
+    lean = [
+        "compositional",
+        "lean",
+        "migration_prove",
+        "names",
+        "preserve",
+        "settles",
+        "stuck",
+        "vectors",
+    ],
+    extra_data = {"names": ["//crates/conform-cli:test_data"]},
+    proto = True,
+)

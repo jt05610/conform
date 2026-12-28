@@ -1,0 +1,42 @@
+// Conform takes `S1` in `a` every time, so `S2` never happens.
+syntax = "proto3";
+package itself;
+import "conform/options.proto";
+
+message T {
+  enum State {
+    UNSPECIFIED = 0;
+    A = 1;
+    B = 2;
+    END = 3 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = { output: "T.A(x)" };
+  }
+  rpc S1(S1Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "T.A(x)"
+      output: "T.B(x)"
+    };
+  }
+  rpc Back(BackRequest) returns (Empty) {
+    option (conform.method).action = { input: "T.B(x)" output: "T.A(x)" };
+  }
+  rpc S2(S2Request) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: "T.A(x)"
+      output: "T.END(x)"
+    };
+  }
+}
+message Empty {}
+message MakeRequest { string x_id = 1; }
+message S1Request { string x_id = 1; }
+message BackRequest { string x_id = 1; }
+message S2Request { string x_id = 1; }

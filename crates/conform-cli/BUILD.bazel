@@ -1,0 +1,81 @@
+load("//bazel:rust_tests.bzl", "conform_rust_tests", "test_data")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+
+exports_files(["Cargo.toml"])
+
+filegroup(
+    name = "test_data",
+    srcs = test_data(),
+    visibility = ["//visibility:public"],
+)
+
+_DEPS = [
+    "@conform_crates//:clap",
+    "@conform_crates//:serde",
+    "@conform_crates//:serde_json",
+    "@conform_crates//:thiserror",
+    "//crates/conform-core",
+    "//crates/conform-lean",
+    "//crates/conform-proto",
+    "//crates/conform-server",
+    "//crates/conform-verify",
+]
+
+rust_library(
+    name = "conform_cli",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    compile_data = ["//proto/conform:options.proto"],
+    crate_name = "conform_cli",
+    edition = "2021",
+    version = module_version(),
+    deps = _DEPS,
+)
+
+rust_binary(
+    name = "conform",
+    srcs = ["src/main.rs"],
+    edition = "2021",
+    version = module_version(),
+    visibility = ["//visibility:public"],
+    deps = [":conform_cli"] + _DEPS,
+)
+
+conform_rust_tests(
+    crate = ":conform_cli",
+    deps = _DEPS,
+    dev_deps = [
+        "@conform_crates//:postgres",
+        "@conform_crates//:prost-reflect",
+        "@conform_crates//:prost-types",
+        "@conform_crates//:tokio",
+        "@conform_crates//:tonic",
+        "@conform_crates//:tonic-prost",
+        "@conform_crates//:tonic-reflection",
+        "@conform_crates//:uuid",
+        "//crates/conform-engine",
+        "//crates/conform-test-client",
+    ],
+    data = [
+        ":conform",
+        "//crates/conform-engine:test_data",
+        "//crates/conform-proto:test_data",
+    ],
+    lean = [
+        "migrate",
+        "prove",
+        "serve",
+    ],
+    postgres = [
+        "contract",
+        "deliver",
+        "migrate",
+        "runs",
+        "serve",
+    ],
+    proto = True,
+    extra_data = {"runs": ["//crates/conform-lean:draw_test_data"]},
+    # They search until a limit.
+    optimized = ["prove", "runs"],
+    # Without `-c opt` they took two minutes alone, and over 15 on a busy machine.
+    timeout = {"prove": "long", "runs": "long"},
+)

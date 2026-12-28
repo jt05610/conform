@@ -1,0 +1,37 @@
+// The store sells bags of groceries.
+syntax = "proto3";
+
+package store;
+
+import "conform/options.proto";
+
+message Bag {
+  enum State {
+    UNSPECIFIED = 0;
+    SHELF = 1;
+    SOLD = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+}
+
+message BagSold {
+  string bag_id = 1 [(conform.field).reference = "Bag"];
+}
+
+service Store {
+  rpc Restock(RestockRequest) returns (RestockResponse) {
+    option (conform.method).action = { output: "Bag.SHELF" };
+  }
+  rpc Buy(BuyRequest) returns (BuyResponse) {
+    option (conform.method).action = {
+      input: "Bag.SHELF"
+      output: "Bag.SOLD"
+      emit: "store.BagSold{bag_id: request.bag_id}"
+    };
+  }
+}
+
+message RestockRequest { string bag_id = 1; }
+message RestockResponse {}
+message BuyRequest { string bag_id = 1; }
+message BuyResponse {}

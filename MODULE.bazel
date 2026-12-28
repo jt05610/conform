@@ -1,0 +1,83 @@
+"""conform: model front end, Lean verification, executor engine and CLI."""
+
+module(
+    name = "conform",
+    version = "0.6.0",
+    bazel_compatibility = [">=9.0.0"],
+)
+
+bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "hermetic_cc_toolchain", version = "4.3.0")
+bazel_dep(name = "rules_cc", version = "0.2.17")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_rust", version = "0.74.0")
+bazel_dep(name = "rules_python", version = "2.3.1")
+bazel_dep(name = "protobuf", version = "33.4")
+bazel_dep(name = "protovalidate", version = "1.2.2")  # buf.validate rules in models (proto/conform)
+# protovalidate's grpc pulls google_benchmark 1.8.4, whose rules_foreign_cc 0.10.1 does not load on Bazel 9;
+# 1.10.0 no longer depends on rules_foreign_cc.
+bazel_dep(name = "google_benchmark", version = "1.10.0")
+# protovalidate's rules_go 0.51 registers Go toolchains that do not load on Bazel 9.
+bazel_dep(name = "rules_go", version = "0.65.0")
+bazel_dep(name = "gazelle", version = "0.54.0")  # go_deps: the Go modules of tools/celcheck
+bazel_dep(name = "rules_shell", version = "0.6.1")  # sh_test in bazel/rust_tests.bzl
+
+lean = use_extension("//bazel:lean.bzl", "lean")
+use_repo(lean, "conform_lean_toolchain")
+
+postgres = use_extension("//bazel:postgres.bzl", "postgres", dev_dependency = True)
+use_repo(postgres, "conform_test_postgres")
+
+grpcurl = use_extension("//bazel:grpcurl.bzl", "grpcurl", dev_dependency = True)
+use_repo(grpcurl, "conform_test_grpcurl")
+
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.25.5")  # rules_go's default SDK is too old for gazelle's tools
+
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//tools/celcheck:go.mod")
+
+# cel-go ships WORKSPACE-era BUILD files (go_default_library, @io_bazel_rules_go); generate fresh ones.
+go_deps.gazelle_override(
+    build_file_generation = "on",
+    path = "github.com/google/cel-go",
+)
+use_repo(go_deps, "com_github_google_cel_go", "org_golang_google_protobuf")
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2021",
+    extra_target_triples = ["x86_64-unknown-linux-gnu"],
+    versions = ["1.98.1"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+# zig cc with glibc 2.28, for the released Linux programs. It serves only //bazel/platforms:linux_x86_64, which asks
+# for that libc: what is built for the host, on Linux too, uses the host's compiler.
+zig = use_extension("@hermetic_cc_toolchain//toolchain:ext.bzl", "toolchains")
+use_repo(zig, "zig_sdk")
+
+register_toolchains("@zig_sdk//libc_aware/toolchain:linux_amd64_gnu.2.28")
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+
+crate.from_cargo(
+    name = "conform_crates",
+    cargo_lockfile = "//:Cargo.lock",
+    lockfile = "//:cargo-bazel-lock.json",
+    manifests = ["//:Cargo.toml"],
+)
+use_repo(crate, "conform_crates")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python", dev_dependency = True)
+python.toolchain(python_version = "3.12")
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip", dev_dependency = True)
+pip.parse(
+    hub_name = "conform_test_pip",
+    python_version = "3.12",
+    requirements_lock = "//examples/pizzeria:requirements.txt",
+)
+use_repo(pip, "conform_test_pip")

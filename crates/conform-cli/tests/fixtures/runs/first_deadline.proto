@@ -1,0 +1,80 @@
+// The deadline of the part comes an hour before that of its whole, so `Finish` always comes too late.
+syntax = "proto3";
+package deadlines;
+import "conform/options.proto";
+import "google/protobuf/timestamp.proto";
+
+message Whole {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1 [(conform.state) = {
+      leave_by: "this.since + duration('2h')"
+      on_leave_by: "Steps.Due"
+    }];
+    DUE = 2;
+    LATE = 3;
+    END = 4 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+  string part_id = 3 [(conform.field).reference = "Part"];
+}
+
+message Part {
+  enum State {
+    UNSPECIFIED = 0;
+    FRESH = 1 [(conform.state) = {
+      leave_by: "this.since + duration('1h')"
+      on_leave_by: "Steps.Spoil"
+    }];
+    END = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+service Steps {
+  rpc Make(MakeRequest) returns (Empty) {
+    option (conform.method).action = {
+      output: ["Whole.OPEN", "Part.FRESH"]
+      set: { field: "whole.since" to: "event.time" }
+      set: { field: "whole.part_id" to: "request.part_id" }
+      set: { field: "part.since" to: "event.time" }
+    };
+  }
+  rpc Due(WholeRequest) returns (Empty) {
+    option (conform.method).action = { input: "Whole.OPEN" output: "Whole.DUE" };
+  }
+  // A whole that is due takes its part at once, or is late at once.
+  rpc Finish(BothRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: ["Whole.DUE", "Part.FRESH"]
+      output: ["Whole.END", "Part.END"]
+      guard: "whole.part_id == part.id"
+    };
+  }
+  rpc Miss(BothRequest) returns (Empty) {
+    option (conform.method).action = {
+      spontaneous: true
+      input: ["Whole.DUE", "Part.END"]
+      output: ["Whole.LATE", "Part.END"]
+      guard: "whole.part_id == part.id"
+    };
+  }
+  rpc Again(WholeRequest) returns (Empty) {
+    option (conform.method).action = {
+      input: "Whole.LATE"
+      output: "Whole.OPEN"
+      set: { field: "whole.since" to: "event.time" }
+    };
+  }
+  rpc Spoil(PartRequest) returns (Empty) {
+    option (conform.method).action = { input: "Part.FRESH" output: "Part.END" };
+  }
+}
+message Empty {}
+message MakeRequest { string whole_id = 1; string part_id = 2; }
+message WholeRequest { string whole_id = 1; }
+message PartRequest { string part_id = 1; }
+message BothRequest { string whole_id = 1; string part_id = 2; }

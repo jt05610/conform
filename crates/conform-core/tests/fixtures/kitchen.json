@@ -1,0 +1,308 @@
+{
+ "schema_version": 1,
+ "name": "kitchen",
+ "net_id": "kitchen-net",
+ "object_types": [
+  {
+   "name": "Pizza"
+  },
+  {
+   "name": "Oven"
+  }
+ ],
+ "places": [
+  {
+   "id": "PizzaTossed",
+   "state": "TOSSED",
+   "place_type": [
+    "Pizza"
+   ]
+  },
+  {
+   "id": "PizzaTopped",
+   "state": "TOPPED",
+   "place_type": [
+    "Pizza"
+   ]
+  },
+  {
+   "id": "PizzaOut",
+   "state": "OUT",
+   "place_type": [
+    "Pizza"
+   ]
+  },
+  {
+   "id": "PizzaPlated",
+   "state": "PLATED",
+   "place_type": [
+    "Pizza"
+   ]
+  },
+  {
+   "id": "OvenFree",
+   "state": "FREE",
+   "place_type": [
+    "Oven"
+   ]
+  },
+  {
+   "id": "OvenOff",
+   "state": "OFF",
+   "place_type": [
+    "Oven"
+   ]
+  },
+  {
+   "id": "Baking",
+   "state": "Baking",
+   "place_type": [
+    "Pizza",
+    "Oven"
+   ]
+  }
+ ],
+ "transitions": [
+  {
+   "id": "Toss",
+   "activity": "Toss",
+   "arc_variables": [
+    {
+     "name": "pizza",
+     "object_type": "Pizza",
+     "min": 1,
+     "max": 1
+    }
+   ],
+   "arcs": [
+    {
+     "id": "Toss.PizzaTossed.out",
+     "direction": "output",
+     "place": "PizzaTossed",
+     "variables": [
+      "pizza"
+     ]
+    }
+   ],
+   "creates": [
+    "pizza"
+   ]
+  },
+  {
+   "id": "Top",
+   "activity": "Top",
+   "arc_variables": [
+    {
+     "name": "pizza",
+     "object_type": "Pizza",
+     "min": 1,
+     "max": 1
+    }
+   ],
+   "arcs": [
+    {
+     "id": "Top.PizzaTossed.in",
+     "direction": "input",
+     "place": "PizzaTossed",
+     "variables": [
+      "pizza"
+     ]
+    },
+    {
+     "id": "Top.PizzaTopped.out",
+     "direction": "output",
+     "place": "PizzaTopped",
+     "variables": [
+      "pizza"
+     ]
+    }
+   ],
+   "creates": []
+  },
+  {
+   "id": "Plate",
+   "activity": "Plate",
+   "arc_variables": [
+    {
+     "name": "pizza",
+     "object_type": "Pizza",
+     "min": 1,
+     "max": 1
+    }
+   ],
+   "arcs": [
+    {
+     "id": "Plate.PizzaOut.in",
+     "direction": "input",
+     "place": "PizzaOut",
+     "variables": [
+      "pizza"
+     ]
+    },
+    {
+     "id": "Plate.PizzaPlated.out",
+     "direction": "output",
+     "place": "PizzaPlated",
+     "variables": [
+      "pizza"
+     ]
+    }
+   ],
+   "creates": []
+  },
+  {
+   "id": "TurnOn",
+   "activity": "TurnOn",
+   "arc_variables": [
+    {
+     "name": "oven",
+     "object_type": "Oven",
+     "min": 1,
+     "max": 1
+    }
+   ],
+   "arcs": [
+    {
+     "id": "TurnOn.OvenFree.out",
+     "direction": "output",
+     "place": "OvenFree",
+     "variables": [
+      "oven"
+     ]
+    }
+   ],
+   "creates": [
+    "oven"
+   ]
+  },
+  {
+   "id": "TurnOff",
+   "activity": "TurnOff",
+   "arc_variables": [
+    {
+     "name": "oven",
+     "object_type": "Oven",
+     "min": 1,
+     "max": 1
+    }
+   ],
+   "arcs": [
+    {
+     "id": "TurnOff.OvenFree.in",
+     "direction": "input",
+     "place": "OvenFree",
+     "variables": [
+      "oven"
+     ]
+    },
+    {
+     "id": "TurnOff.OvenOff.out",
+     "direction": "output",
+     "place": "OvenOff",
+     "variables": [
+      "oven"
+     ]
+    }
+   ],
+   "creates": []
+  },
+  {
+   "id": "Bake",
+   "activity": "Bake",
+   "arc_variables": [
+    {
+     "name": "pizza",
+     "object_type": "Pizza",
+     "min": 1,
+     "max": 1
+    },
+    {
+     "name": "oven",
+     "object_type": "Oven",
+     "min": 1,
+     "max": 1
+    }
+   ],
+   "arcs": [
+    {
+     "id": "Bake.PizzaTopped.in",
+     "direction": "input",
+     "place": "PizzaTopped",
+     "variables": [
+      "pizza"
+     ]
+    },
+    {
+     "id": "Bake.OvenFree.in",
+     "direction": "input",
+     "place": "OvenFree",
+     "variables": [
+      "oven"
+     ]
+    },
+    {
+     "id": "Bake.Baking.out",
+     "direction": "output",
+     "place": "Baking",
+     "variables": [
+      "pizza",
+      "oven"
+     ]
+    }
+   ],
+   "creates": []
+  },
+  {
+   "id": "TakeOut",
+   "activity": "TakeOut",
+   "arc_variables": [
+    {
+     "name": "pizza",
+     "object_type": "Pizza",
+     "min": 1,
+     "max": 1
+    },
+    {
+     "name": "oven",
+     "object_type": "Oven",
+     "min": 1,
+     "max": 1
+    }
+   ],
+   "arcs": [
+    {
+     "id": "TakeOut.Baking.in",
+     "direction": "input",
+     "place": "Baking",
+     "variables": [
+      "pizza",
+      "oven"
+     ]
+    },
+    {
+     "id": "TakeOut.PizzaOut.out",
+     "direction": "output",
+     "place": "PizzaOut",
+     "variables": [
+      "pizza"
+     ]
+    },
+    {
+     "id": "TakeOut.OvenFree.out",
+     "direction": "output",
+     "place": "OvenFree",
+     "variables": [
+      "oven"
+     ]
+    }
+   ],
+   "creates": []
+  }
+ ],
+ "completion": {
+  "terminal_places": [
+   "PizzaPlated",
+   "OvenOff"
+  ]
+ }
+}

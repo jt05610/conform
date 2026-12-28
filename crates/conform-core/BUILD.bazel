@@ -1,0 +1,36 @@
+load("//bazel:rust_tests.bzl", "conform_rust_tests", "test_data")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+exports_files(["Cargo.toml"])
+
+filegroup(
+    name = "test_data",
+    srcs = test_data(),
+    visibility = ["//visibility:public"],
+)
+
+rust_library(
+    name = "conform_core",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = glob(["src/**"], exclude = ["src/**/*.rs"], allow_empty = True),
+    crate_name = "conform_core",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@conform_crates//:serde",
+        "@conform_crates//:serde_json",
+        "@conform_crates//:sha2",
+        "@conform_crates//:thiserror",
+    ],
+)
+
+alias(name = "conform-core", actual = ":conform_core", visibility = ["//visibility:public"])
+
+conform_rust_tests(
+    crate = ":conform_core",
+    deps = [
+        "@conform_crates//:serde",
+        "@conform_crates//:serde_json",
+        "@conform_crates//:thiserror",
+    ],
+)
