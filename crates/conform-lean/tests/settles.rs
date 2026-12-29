@@ -139,7 +139,7 @@ fn small() -> Vec<(&'static str, String)> {
             tasks(&two, &(add.clone() + &step("Finish", "One", end))),
         ),
         (
-            "two steps in a row",
+            "two transitions in a row",
             tasks(
                 &three,
                 &(add.clone()

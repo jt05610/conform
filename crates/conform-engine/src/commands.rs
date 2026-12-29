@@ -96,12 +96,12 @@ impl Model {
         }
         let taker = |c: &&conform_proto::ir::ChannelIr| c.receivers.iter().any(|r| r.to == action);
         Some(if actions[action].spontaneous {
-            format!("nobody calls {rpc}: Conform takes this step by itself as soon as it can")
+            format!("nobody calls {rpc}: Conform fires this transition by itself as soon as it can")
         } else if self.ir.is_timeout(action) {
-            format!("nobody calls {rpc}: Conform takes this step at a deadline")
+            format!("nobody calls {rpc}: Conform fires this transition at a deadline")
         } else if let Some(c) = self.ir.channels.iter().find(taker) {
             format!(
-                "nobody calls {rpc}: Conform takes this step for each {}",
+                "nobody calls {rpc}: Conform fires this transition for each {}",
                 c.message
             )
         } else {
@@ -116,7 +116,7 @@ fn bindings(
 ) -> Result<BTreeMap<String, Vec<String>>, EngineError> {
     let mut out = BTreeMap::new();
     let arcs = action.arc_variables.iter();
-    for a in arcs.filter(|a| !a.created && a.bind.is_none()) {
+    for a in arcs.filter(|a| !a.created && !a.whole_place && a.bind.is_none()) {
         out.insert(
             a.name.clone(),
             request_ids(request, &a.field, a.min, a.max)?,
@@ -144,6 +144,27 @@ pub(crate) fn size_of_event(
     100 + step.len() + size(request) + objects.sum::<usize>()
 }
 
+pub(crate) fn check_event_size(
+    model: &Model,
+    action: &ActionIr,
+    request: &Value,
+    bindings: &BTreeMap<String, Vec<String>>,
+) -> Result<(), EngineError> {
+    let types = &model.ir.types;
+    let objects = action.arc_variables.iter().map(|a| {
+        let length = |ids: &[String]| (ids.len(), ids.iter().map(String::len).sum());
+        let (count, ids) = match (bindings.get(&a.name), &a.supplied_by) {
+            (Some(ids), _) => length(ids),
+            (None, Some(field)) => length(&ids_in(request, field)),
+            (None, None) if a.created => (a.min as usize, 36 * a.min as usize),
+            (None, None) => (1, MAX_ID),
+        };
+        (a.name.len() + types[a.ty].name.len(), count, ids)
+    });
+    let size = size_of_event(&action.activity, request, objects);
+    check_size("it", size)
+}
+
 impl Engine {
     pub fn model(&self) -> &Model {
         &self.model
@@ -161,19 +182,9 @@ impl Engine {
             .ok_or_else(|| EngineError::UnknownTransition(command.step.clone()))?;
         let request = canonical_request(&self.model, action, &request)?;
         let bindings = bindings(action, &request)?;
-        let types = &self.model.ir.types;
-        let objects = action.arc_variables.iter().map(|a| {
-            let length = |ids: &[String]| (ids.len(), ids.iter().map(String::len).sum());
-            let (count, ids) = match (bindings.get(&a.name), &a.supplied_by) {
-                (Some(ids), _) => length(ids),
-                (None, Some(field)) => length(&ids_in(&request, field)),
-                (None, None) if a.created => (a.min as usize, 36 * a.min as usize),
-                (None, None) => (1, MAX_ID),
-            };
-            (a.name.len() + types[a.ty].name.len(), count, ids)
-        });
-        let size = size_of_event(&action.activity, &request, objects);
-        check_size("it", size)?;
+        if !action.arc_variables.iter().any(|r| r.whole_place) {
+            check_event_size(&self.model, action, &request, &bindings)?;
+        }
         let pool = self.model.descriptors.pool();
         let answer = pool.get_message_by_name(&command.response);
         let is_list = |field: &str| {

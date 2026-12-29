@@ -150,7 +150,7 @@ impl Engine {
             for &ai in &state_ir.on_leave_by {
                 let act = &self.model.ir.actions[ai];
                 let due = self.model.ir.due_variable(ai);
-                let arc = &act.arc_variables[due.expect("a step of the clock")];
+                let arc = &act.arc_variables[due.expect("a transition of the clock")];
                 // The object is locked, so nothing takes it out of its token before the step.
                 let mut ids = tokens::together(&mut tx, &self.model.ir, act, &arc.name, object_id)?;
                 ids.insert(arc.name.clone(), external_id.clone());

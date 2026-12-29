@@ -60,3 +60,41 @@ fn single_state_stays_all() {
     let t = model.transitions.iter().find(|t| t.id == "C.Fin").unwrap();
     assert_eq!(t.arcs.iter().filter(|a| a.id == "C.Fin.j.in").count(), 1);
 }
+
+#[test]
+fn all_binds_the_whole_place_and_rejects_an_incomplete_replay() {
+    use conform_core::checker::{Checker, EventMeta};
+    use conform_core::contracts::{Bindings, ExecutionState};
+    let src = MODEL.replace("{from}", "Job.A(j)\" all: \"j").replace(
+        "message FinRequest {\n  string j_id = 1;",
+        "message FinRequest {",
+    );
+    let model = compile_model(&src)
+        .unwrap_or_else(|a| panic!("{:#?}", a.diagnostics))
+        .model;
+    let checker = Checker::new(&model).unwrap();
+    let mut state = ExecutionState::initial(&model);
+    let bind = |ids: &[&str]| -> Bindings {
+        [("j".into(), ids.iter().copied().collect())]
+            .into_iter()
+            .collect()
+    };
+    for id in ["a", "b"] {
+        checker
+            .fire(&mut state, "C.Make", &bind(&[id]), &EventMeta::default())
+            .unwrap();
+    }
+    let err = checker
+        .fire(&mut state, "C.Fin", &bind(&["a"]), &EventMeta::default())
+        .unwrap_err();
+    assert_eq!(err.kind, "incomplete_binding");
+    checker
+        .fire(
+            &mut state,
+            "C.Fin",
+            &bind(&["a", "b"]),
+            &EventMeta::default(),
+        )
+        .unwrap();
+    assert!(compile_model(&src.replace("all: \"j\"", "all: \"unknown\"")).is_err());
+}

@@ -191,17 +191,26 @@ fn leave_by_on_a_terminal_state_or_reading_more_than_this_is_rejected() {
     );
     assert_eq!(error_codes(&model(r#""this.lead_time""#, "")), ["cel_type"]);
     assert_eq!(error_codes(&model(r#""this.count""#, "")), ["cel_type"]);
-    // times are not compared in a guard, and `event.time` is only read by a `set`
+    // Action guards can compare timestamps, including the firing time.
     for guard in [
         r#"guard: "event.time == event.time""#,
         r#"guard: "order.since == order.since""#,
+        r#"guard: "order.lead_time >= duration('1s')""#,
     ] {
         let src = model(GOOD, "").replace(
             "input: \"Order.PAID\" output: \"Order.SHIPPED\"",
             &format!("input: \"Order.PAID\" output: \"Order.SHIPPED\" {guard}"),
         );
         assert!(src.contains(guard));
-        assert!(!error_codes(&src).is_empty(), "{guard}");
+        assert!(error_codes(&src).is_empty(), "{guard}");
+        let compiled = compile_model(&src).unwrap_or_else(|a| panic!("{:#?}", a.diagnostics));
+        let ship = compiled
+            .ir
+            .actions
+            .iter()
+            .find(|a| a.name == "Commands.Ship")
+            .unwrap();
+        assert!(ship.guards[0].time, "{guard}");
     }
 }
 

@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct ActionOpt {
+    all: Vec<String>,
     guard: Vec<String>,
     activity: String,
     emit: Vec<String>,
@@ -73,21 +74,27 @@ struct ChannelOpt {
     from: String,
     to: Vec<ReceiverOpt>,
     leave_by: String,
+    fan_out: bool,
     on_leave_by: Vec<ReceiverOpt>,
 }
 
 impl ChannelOpt {
     fn receivers(&self) -> impl Iterator<Item = (&'static str, usize, bool, &ReceiverOpt)> {
-        let to = self.to.iter().enumerate();
-        let late = self.on_leave_by.iter().enumerate();
-        to.map(|(j, r)| ("conform.channel.request", j, false, r))
-            .chain(late.map(|(j, r)| ("conform.channel.on_leave_by.request", j, true, r)))
+        self.to
+            .iter()
+            .map(|r| ("conform.channel.request", r.index, false, r))
+            .chain(
+                self.on_leave_by
+                    .iter()
+                    .map(|r| ("conform.channel.on_leave_by.request", r.index, true, r)),
+            )
     }
 }
 
 struct ReceiverOpt {
     rpc: String,
     request: String,
+    index: usize,
 }
 
 #[derive(Deserialize, Default)]
@@ -103,6 +110,7 @@ struct WireOpt {
     to: Vec<String>,
     leave_by: String,
     on_leave_by: Vec<String>,
+    fan_out: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -465,7 +473,7 @@ fn created_at_an_end(ir: &Ir, d: &mut Vec<Diagnostic>) {
                         a.name, ty.name, ty.states[end].name
                     ),
                 )
-                .hint("if the step moves an object that exists, add `from`; a new object starts in a state that it can leave"),
+                .hint("if the transition moves an object that exists, add `from`; a new object starts in a state that it can leave"),
             );
         }
     }
@@ -682,7 +690,7 @@ impl<'a> Cx<'a> {
         }
         let kind = format!("{:?}", f.kind()).to_lowercase();
         let text = format!(
-            "`{}.{}` is an unsigned integer ({kind}), which rules and steps cannot read or set",
+            "`{}.{}` is an unsigned integer ({kind}), which rules and transitions cannot read or set",
             f.parent_message().name(),
             f.name()
         );
@@ -793,9 +801,12 @@ impl<'a> Cx<'a> {
             return Diagnostic::error(
                 "unknown_type",
                 span,
-                format!("no step moves {}, so it is not a kind of object", m.name()),
+                format!(
+                    "no transition moves {}, so it is not a kind of object",
+                    m.name()
+                ),
             )
-            .hint("add the step that makes one");
+            .hint("add the transition that makes one");
         }
         let elsewhere = ir.types.iter().filter(|t| t.name == name);
         match elsewhere.filter_map(|t| t.message.as_deref()).next() {
@@ -824,12 +835,12 @@ impl<'a> Cx<'a> {
             }
             let span = self.at(m.parent_file().index(), m.path(), &[NAME]);
             let text = format!(
-                "no step moves {}, so its rule would not be checked",
+                "no transition moves {}, so its rule would not be checked",
                 m.name()
             );
             self.d.push(
                 Diagnostic::error("rule_without_object", span, text)
-                    .hint("add the step that makes one, or remove the rule"),
+                    .hint("add the transition that makes one, or remove the rule"),
             );
         }
         let states: HashSet<String> = pool
@@ -853,7 +864,7 @@ impl<'a> Cx<'a> {
             );
             self.d
                 .push(Diagnostic::error("rule_without_object", span, text).hint(
-                "give it to the `state` field of a message that a step moves, or remove the option",
+                "give it to the `state` field of a message that a transition moves, or remove the option",
             ));
         }
     }
@@ -1468,7 +1479,9 @@ impl<'a> Cx<'a> {
                 .arc_variables
                 .iter()
                 .find(|r| !r.created && r.ty == ty && r.inputs.contains(&si));
-            let Some(r) = r.filter(|_| token == wanted) else {
+            let Some(r) =
+                r.filter(|_| token == wanted && a.arc_variables.iter().all(|v| v.max == 1))
+            else {
                 let text = format!(
                     "`{step}` in `on_leave_by` of {what} has to take what is in it, and nothing else that the clock does not know"
                 );
@@ -1504,7 +1517,7 @@ impl<'a> Cx<'a> {
             let states = r.inputs.iter().map(|&s| &ir.types[r.ty].states[s]);
             for s in states.filter(|s| !s.on_leave_by.contains(&ai)) {
                 let text = format!(
-                    "timeout action `{}` takes from `{}`, which does not list it in `on_leave_by`; a step belongs to a caller or to the clock",
+                    "timeout action `{}` takes from `{}`, which does not list it in `on_leave_by`; a transition belongs to a caller or to the clock",
                     a.name, s.name
                 );
                 self.error("bad_option", a.span, text);
@@ -1906,7 +1919,7 @@ impl<'a> Cx<'a> {
                     "unfilled_response",
                     span,
                     format!(
-                        "Conform cannot fill `{}` in the answer to {}: the step makes no object with its id there",
+                        "Conform cannot fill `{}` in the answer to {}: the transition makes no object with its id there",
                         field.name(),
                         method.name()
                     ),

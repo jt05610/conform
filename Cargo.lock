@@ -252,7 +252,7 @@ checksum = "b05b61dc5112cbb17e4b6cd61790d9845d13888356391624cbe7e41efeac1e75"
 
 [[package]]
 name = "conform-cli"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "clap",
  "conform-core",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "conform-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "conform-engine"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "conform-core",
  "conform-lean",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "conform-lean"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "conform-core",
  "conform-proto",
@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "conform-proto"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "conform-core",
  "prost-reflect",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "conform-qc"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "proc-macro2",
  "sqlparser",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "conform-server"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "conform-core",
  "conform-engine",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "conform-test-client"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "prost",
  "prost-types",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "conform-verify"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "conform-core",
  "conform-proto",

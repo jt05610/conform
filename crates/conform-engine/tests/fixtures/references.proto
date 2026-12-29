@@ -23,6 +23,16 @@ message Shipment {
   string order_id = 2 [(conform.field).reference = "refs.v1.Order"];
 }
 
+message Invoice {
+  enum State {
+    UNSPECIFIED = 0;
+    OPEN = 1;
+    PAID = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  string order_id = 2 [(conform.field).reference = "refs.v1.Order"];
+}
+
 message ShipmentSent {
   string order_id = 1 [(conform.field).reference = "refs.v1.Order"];
 }
@@ -35,6 +45,19 @@ service Shipments {
     option (conform.method).action = {
       output: "Shipment.SCHEDULED"
       set: { field: "shipment.order_id" to: "request.order_id" }
+    };
+  }
+  rpc IssueInvoice(IssueInvoiceRequest) returns (IssueInvoiceResponse) {
+    option (conform.method).action = {
+      output: "Invoice.OPEN"
+      set: { field: "invoice.order_id" to: "request.order_id" }
+    };
+  }
+  rpc MatchInvoice(MatchInvoiceRequest) returns (MatchInvoiceResponse) {
+    option (conform.method).action = {
+      input: ["Shipment.SCHEDULED(shipment)", "Invoice.OPEN(invoice)"]
+      output: ["Shipment.SENT(shipment)", "Invoice.PAID(invoice)"]
+      guard: "shipment.order_id == invoice.order_id"
     };
   }
   rpc Dispatch(DispatchRequest) returns (DispatchResponse) {
@@ -55,6 +78,13 @@ message ScheduleRequest {
   string order_id = 2 [(conform.field).reference = "refs.v1.Order"];
 }
 message ScheduleResponse {}
+message IssueInvoiceRequest {
+  string invoice_id = 1;
+  string order_id = 2 [(conform.field).reference = "refs.v1.Order"];
+}
+message IssueInvoiceResponse {}
+message MatchInvoiceRequest { string shipment_id = 1; string invoice_id = 2; }
+message MatchInvoiceResponse {}
 message DispatchRequest {
   string shipment_id = 1;
 }

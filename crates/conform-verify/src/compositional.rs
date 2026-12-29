@@ -290,7 +290,7 @@ fn boundary_detail(ir: &Ir, ai: usize) -> String {
         why.push(format!("sends {}", e.message));
     }
     if why.is_empty() {
-        "a step of a lifecycle that does not loop".to_owned()
+        "a transition of a lifecycle that does not loop".to_owned()
     } else {
         why.join("; ")
     }
@@ -405,17 +405,17 @@ fn ends(ir: &Ir, search: &Search) -> Ends {
                 _ if !within_reach.contains(&at) => {}
                 true => out.uncovered.push(name),
                 false => out.unseen.push(format!(
-                    "no steps lead from state {name} to a terminal state, and no object was seen to get there: it takes {}. {extent}",
+                    "no transitions lead from state {name} to a terminal state, and no object was seen to get there: it takes {}. {extent}",
                     names(ir, &into).join(" or ")
                 )),
             }
         } else if !ends {
-            out.stuck.insert(at, format!("from state {name} no object gets to an end: no steps lead from there to a terminal state"));
+            out.stuck.insert(at, format!("from state {name} no object gets to an end: no transitions lead from there to a terminal state"));
         } else if let (Some(faster), false) = (seen.early.get(&at), seen.ways.contains(&at)) {
             let step = &ir.actions[faster.step].name;
             let deadline = |of: String| {
                 (
-                    "a step was faster than a deadline",
+                    "a transition was faster than a deadline",
                     format!("before {of}, which comes a moment later"),
                 )
             };
@@ -430,7 +430,7 @@ fn ends(ir: &Ir, search: &Search) -> Ends {
                 Than::Turn(other) => {
                     let other = &ir.actions[other].name;
                     (
-                        "messages and the steps that Conform takes by itself did not take turns",
+                        "messages and the transitions that Conform takes by itself did not take turns",
                         format!("at a moment when it is the turn of {other}"),
                     )
                 }

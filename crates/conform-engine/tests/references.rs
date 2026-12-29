@@ -42,6 +42,56 @@ fn a_reference_parameter_must_be_an_id() {
 }
 
 #[test]
+fn a_firing_joins_references_only_when_the_ids_match() {
+    let Some((mut e, _c)) = fresh(REFS) else {
+        return;
+    };
+    e.migrate().unwrap();
+    e.fire(&schedule("order-a")).unwrap();
+    e.fire(&req(
+        "IssueInvoice",
+        &[] as &[(&str, &str)],
+        json!({"invoice_id": "i-wrong", "order_id": "order-b"}),
+    ))
+    .unwrap();
+    e.fire(&req(
+        "IssueInvoice",
+        &[] as &[(&str, &str)],
+        json!({"invoice_id": "i-match", "order_id": "order-a"}),
+    ))
+    .unwrap();
+
+    let match_invoice = |invoice_id: &str| {
+        req(
+            "MatchInvoice",
+            &[("shipment", "s1"), ("invoice", invoice_id)],
+            json!({}),
+        )
+    };
+    assert!(matches!(
+        e.fire(&match_invoice("i-wrong")),
+        Err(EngineError::Rejected(_))
+    ));
+    e.fire(&match_invoice("i-match")).unwrap();
+    assert_eq!(
+        e.get_related("Shipment", "s1")
+            .unwrap()
+            .unwrap()
+            .object
+            .state,
+        "sent"
+    );
+    assert_eq!(
+        e.get_related("Invoice", "i-match")
+            .unwrap()
+            .unwrap()
+            .object
+            .state,
+        "paid"
+    );
+}
+
+#[test]
 fn an_emit_reading_a_reference_puts_its_id_in_the_payload() {
     let Some((mut e, mut c)) = fresh(REFS) else {
         return;
@@ -90,9 +140,10 @@ fn a_step_whose_message_is_too_big_is_refused() {
             "string order_id = 2 [(conform.field).reference = \"refs.v1.Order\"];\n}\nmessage ScheduleResponse",
             "string order_id = 2 [(conform.field).reference = \"refs.v1.Order\"];\n  string note = 3;\n}\nmessage ScheduleResponse",
         )
-        .replace(
+        .replacen(
             "to: \"request.order_id\" }",
             "to: \"request.order_id\" }\n      emit: \"refs.v1.ShipmentSent{order_id: request.order_id, a: request.note, b: request.note, c: request.note}\"",
+            1,
         )
         .replace(
             "ShipmentSent{order_id: shipment.order_id}",

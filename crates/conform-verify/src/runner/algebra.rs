@@ -369,6 +369,9 @@ fn columns(
             Vec::with_capacity(a.arc_variables.len()),
         )];
         for (v_idx, v) in a.arc_variables.iter().enumerate() {
+            // Columns below sample only zero and one for a variable arc. A missing
+            // solution cannot establish unreachability for larger bindings.
+            truncated |= v.max > v.min.max(1);
             let ks: Vec<usize> = if v.min == 0 {
                 vec![0, 1]
             } else {

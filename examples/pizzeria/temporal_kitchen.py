@@ -34,8 +34,8 @@ def record(step: str, ids: dict[str, str]) -> None:
 class MakePizza:
     @workflow.run
     async def run(self, ids: dict[str, str]) -> None:
-        async def take(step: str, *names: str) -> None:
-            await workflow.execute_activity(record, args=[step, {name: ids[name] for name in names}],
+        async def take(transition: str, *names: str) -> None:
+            await workflow.execute_activity(record, args=[transition, {name: ids[name] for name in names}],
                                             start_to_close_timeout=timedelta(seconds=30))
 
         await take("Toss", "pizza_id", "ticket_id", "dough_id")

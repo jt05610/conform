@@ -100,7 +100,9 @@ pub struct Said {
 impl Said {
     fn skipped(&mut self, steps: Vec<String>, all: bool) -> Vec<String> {
         let new = steps.iter().filter(|s| !self.skipped.contains(*s));
-        let lines = new.map(|s| format!("a step is skipped: {s}")).collect();
+        let lines = new
+            .map(|s| format!("a transition is skipped: {s}"))
+            .collect();
         if all {
             self.skipped.clear();
         }

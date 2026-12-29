@@ -102,7 +102,8 @@ fn every_step_has_a_model_that_stands_for_it() {
     }
 }
 
-const LEFT_OUT: [(&str, &str); 6] = [
+const LEFT_OUT: [(&str, &str); 7] = [
+    ("Action.all", "variable arcs are covered by multi_state and the engine calls tests"),
     (
         "Action.guard Action.set Set.field Set.to Field.decimal Field.reference FieldOptions.field",
         "they only forbid steps, or hold the values that do, and the search asks the checker about both: \
@@ -113,13 +114,13 @@ const LEFT_OUT: [(&str, &str); 6] = [
         "rules that are proved and that stop no step",
     ),
     (
-        "Action.emit FileOptions.file File.channel Wire.from Wire.to Wire.leave_by Wire.on_leave_by Method.forward \
+        "Action.emit FileOptions.file File.channel Wire.from Wire.to Wire.fan_out Wire.leave_by Wire.on_leave_by Method.forward \
          Message.from",
         "they join several files: the test `runs` of conform-cli has models with messages",
     ),
     (
         "State.leave_by State.on_leave_by Place.leave_by Place.on_leave_by Action.spontaneous Action.activity",
-        "who takes a step and when, and a name: the test `runs` of conform-cli has them, with the engine to ask",
+        "who fires a transition and when, and a name: the test `runs` of conform-cli has them, with the engine to ask",
     ),
     (
         "State.interface Message.place",

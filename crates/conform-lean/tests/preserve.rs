@@ -268,3 +268,34 @@ fn lean_proves_the_preserving_model_and_not_a_fixed_output() {
         assert_ne!(run_lean(&bundle, &cfg).status, LeanStatus::Proved);
     }
 }
+
+#[test]
+fn transfer_and_variable_bindings_preserve_invariants() {
+    let src = MODEL
+        .replace("rpc Finish(Req)", "rpc Finish(Batch)")
+        .replace("rpc Shut(Req)", "rpc Shut(Drain)")
+        .replace(
+            "input: \"Item.HELD\" output: \"Item.SHUT\"",
+            "input: \"Item.HELD\" all: \"item\" output: \"Item.SHUT\"",
+        )
+        + "message Batch { repeated string item_id = 1; } message Drain {}";
+    let net = ir(&src);
+    let report = search(&net, &SearchLimits::default()).unwrap();
+    assert!(
+        report.broken.is_none() && report.never_taken.is_empty(),
+        "{report:?}"
+    );
+    let bundle = emit(&net, &LeanConfig::default()).unwrap();
+    let Some(bin) = resolve_lean(None) else {
+        assert!(std::env::var_os("CONFORM_REQUIRE_LEAN").is_none());
+        return;
+    };
+    let result = run_lean(
+        &bundle,
+        &LeanRunnerConfig {
+            executable: Some(bin),
+            ..Default::default()
+        },
+    );
+    assert_eq!(result.status, LeanStatus::Proved, "{result:?}");
+}

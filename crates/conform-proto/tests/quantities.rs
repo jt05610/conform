@@ -269,6 +269,14 @@ fn accepts_equivalent_encodings_of_the_same_quantity() {
 }
 
 #[test]
+fn decimal_strings_keep_numeric_ordering_in_guards() {
+    let mut t = setup("10", "2");
+    t.push(begin(6, "m1"));
+    t.push(consume(7, "ConsumePartial", "m1", "l1", "2"));
+    run(INVENTORY, t).expect("10 is greater than 2 numerically");
+}
+
+#[test]
 fn bad_quantities_are_rejected_with_clear_kinds() {
     let cases: Vec<(&str, Vec<Event>, &str)> = vec![
         (

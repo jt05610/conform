@@ -342,7 +342,7 @@ where
             let answer = tokio::time::timeout(time, grpc.unary(call, request)).await;
             let mut answer = answer.unwrap_or_else(|_| {
                 let text = match &id {
-                    Some(_) => format!("the time of the call is over, and the step may be recorded or not: repeat the call with the same {EVENT_ID}"),
+                    Some(_) => format!("the time of the call is over, and the transition may be recorded or not: repeat the call with the same {EVENT_ID}"),
                     None => "the time of the call is over".into(),
                 };
                 Status::deadline_exceeded(text).into_http()

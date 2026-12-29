@@ -28,7 +28,7 @@ pub enum Command {
     Prove(ProveArgs),
     /// Prove a new model and the change to it from an old one, and write NEW.conform.
     Migrate(MigrateArgs),
-    /// Run a proved model as a gRPC server that decides each step and records it.
+    /// Run a proved model as a gRPC server that checks and records each firing.
     Serve(ServeArgs),
 }
 

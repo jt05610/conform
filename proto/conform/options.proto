@@ -1,4 +1,4 @@
-// Options that make an app's .proto file a conform model: each rpc with (conform.method).action is a step, whose `input`
+// Options that make an app's .proto file a conform model: each rpc with (conform.method).action is a transition, whose `input`
 // and `output` say which objects it takes, from which places, and where it puts them. The states of an object are the
 // values of its enum field `state`. Guards, set values and invariants are CEL strings checked by tools/celcheck.
 // docs/model.md describes each option.
@@ -8,10 +8,9 @@ package conform;
 
 import "google/protobuf/descriptor.proto";
 
-// A step. An rpc of a command service has one, and queries live in other services. A step is atomic: what it changes
-// changes at once, so the order never matters.
+// Each command RPC defines a transition. Firing it changes the marking atomically.
 message Action {
-  // The places the step takes tokens from and puts tokens into. "Pizza.TOPPED" is a state of an object. "Baking" is a
+  // The places the transition takes tokens from and puts tokens into. "Pizza.TOPPED" is a state of an object. "Baking" is a
   // message with `(conform.message).place`, whose tokens are vectors of ids. The ids go by the names of their fields
   // without `_id`; "Baking(first, oven)" gives others. "Job.QUEUED | Job.FAILED" takes the job from whichever of these
   // states it is in. The same text in `output` puts it back there.
@@ -19,11 +18,13 @@ message Action {
   repeated string output = 2;
   repeated string guard = 3; // CEL, conjoined, over the objects and `request`. `x.id` is the id of x: `a.x_id == x.id`
   repeated Set set = 4;
-  repeated string emit = 5; // CEL message literals over the objects and `request`: the messages that the step sends
-  // The engine takes the step by itself as soon as it is enabled, on the objects that have waited longest; nobody can
-  // call it. The request supplies object ids only. The proof must find that every run of such steps and channel
+  repeated string emit = 5; // CEL message literals over the objects and `request`: the messages that the transition sends
+  // The engine fires the transition by itself as soon as it is enabled, on the objects that have waited longest; nobody can
+  // call it. The request supplies object ids only. The proof must find that every run of such transitions and channel
   // deliveries ends.
   bool spontaneous = 6;
+  // Bind all tokens of a unary input place by variable name. No request id is needed.
+  repeated string all = 8;
   string activity = 7; // OCEL activity name in the log; empty = the rpc name. Unique across the model
 }
 
@@ -80,7 +81,7 @@ message File {
   repeated Wire channel = 1;
 }
 
-// Brings each message that an action of one part emits to another part of the composite. Exactly one of the receivers takes it.
+// Brings each message that an action of one part emits to another part of the composite. Exactly one of the receivers takes it unless fan_out is set.
 message Wire {
   string from = 1; // full name of the message
   // "<package>.<Service>.<Rpc>" of a part directly below. Its request gets the fields of the message that have the same name.
@@ -89,6 +90,8 @@ message Wire {
   string leave_by = 3;
   // Who may take the message from then on, before the receivers in `to`.
   repeated string on_leave_by = 4;
+  // Give each receiver its own channel and a copy of every emitted message.
+  bool fan_out = 5;
 }
 
 extend google.protobuf.FileOptions {

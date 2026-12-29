@@ -33,14 +33,31 @@ fn constant(value: &str) -> i64 {
 fn durations(ir: &Ir) -> Vec<i64> {
     let updates = ir.actions.iter().flat_map(|a| &a.time_updates);
     let times = deadlines(ir).map(|d| d.2).chain(updates.map(|u| &u.value));
-    let constants = times
+    let mut constants: Vec<i64> = times
         .flat_map(|e| &e.terms)
         .filter_map(|t| match &t.operand {
             Operand::Const { value } => Some(constant(value).abs()),
             _ => None,
-        });
+        })
+        .collect();
+    for guard in ir.actions.iter().flat_map(|action| &action.guards) {
+        if guard.time {
+            constants.extend(
+                [&guard.left, &guard.right]
+                    .into_iter()
+                    .flat_map(|e| &e.terms)
+                    .filter_map(|t| match &t.operand {
+                        Operand::Const { value } => Some(constant(value).abs()),
+                        _ => None,
+                    }),
+            );
+        }
+    }
     let messages = ir.channels.iter().filter_map(|c| c.leave_after_ms);
-    constants.chain(messages.map(|ms| ms.max(0))).collect()
+    constants
+        .into_iter()
+        .chain(messages.map(|ms| ms.max(0)))
+        .collect()
 }
 
 /// `ir` with all durations so many times longer that they have [`ROOM`] in common, how many times that is, and what
@@ -74,6 +91,21 @@ pub(crate) fn with_room(ir: &Ir) -> Result<(Ir, i64, i64), String> {
     {
         if let Operand::Const { value } = &mut t.operand {
             *value = (constant(value) * times).to_string();
+        }
+    }
+    for action in &mut ir.actions {
+        for guard in &mut action.guards {
+            if !guard.time {
+                continue;
+            }
+            for term in [&mut guard.left, &mut guard.right]
+                .into_iter()
+                .flat_map(|e| &mut e.terms)
+            {
+                if let Operand::Const { value } = &mut term.operand {
+                    *value = (constant(value) * times).to_string();
+                }
+            }
         }
     }
     for c in &mut ir.channels {
@@ -256,6 +288,25 @@ fn counts(ir: &Ir) -> BTreeSet<(State, String)> {
         for t in &e.terms {
             if let Operand::Own { attribute } = &t.operand {
                 out.insert(((ty, s), attribute.clone()));
+            }
+        }
+    }
+    // Keep timestamps that affect enabledness even if the object has no deadline.
+    for action in &ir.actions {
+        for guard in action.guards.iter().filter(|g| g.time) {
+            for term in guard.left.terms.iter().chain(&guard.right.terms) {
+                if let Operand::Attr {
+                    arc_variable,
+                    attribute,
+                } = &term.operand
+                {
+                    let arc = action
+                        .arc_variables
+                        .iter()
+                        .find(|v| &v.name == arc_variable)
+                        .expect("a checked model");
+                    out.extend(arc.inputs.iter().map(|&s| ((arc.ty, s), attribute.clone())));
+                }
             }
         }
     }

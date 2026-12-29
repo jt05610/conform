@@ -151,6 +151,7 @@ impl Step {
     fn ir(&self, n: usize) -> ActionIr {
         let span = Span::default();
         let arc = |(i, a): (usize, &Arc)| ArcVariableIr {
+            whole_place: false,
             name: ARCS[i].into(),
             field: format!("{}_id", ARCS[i]),
             ty: a.ty,

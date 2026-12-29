@@ -113,6 +113,64 @@ fn lean_proves_orders_and_jobs() {
 }
 
 #[test]
+fn lean_proves_an_action_with_a_firing_time_guard() {
+    let Some(bin) = lean_bin() else { return };
+    let src = r#"
+syntax = "proto3";
+package timed_guard;
+import "conform/options.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+message Job {
+  enum State {
+    UNSPECIFIED = 0;
+    STARTED = 1;
+    FINISHED = 2 [(conform.state).terminal = true];
+  }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+  google.protobuf.Duration lead_time = 3;
+}
+service Jobs {
+  rpc Start(StartRequest) returns (StartResponse) {
+    option (conform.method).action = {
+      output: "Job.STARTED"
+      set: { field: "job.since" to: "event.time" }
+      set: { field: "job.lead_time" to: "request.lead_time" }
+    };
+  }
+  rpc Finish(JobRequest) returns (JobResponse) {
+    option (conform.method).action = {
+      input: "Job.STARTED"
+      output: "Job.FINISHED"
+      guard: "event.time > job.since + job.lead_time"
+    };
+  }
+}
+message StartRequest { google.protobuf.Duration lead_time = 1; }
+message StartResponse { string job_id = 1; }
+message JobRequest { string job_id = 1; }
+message JobResponse {}
+"#;
+    let ir = compile_ir(src);
+    let bundle = emit(&ir, &LeanConfig::default()).expect("emit time guard");
+    assert!(bundle.source.contains("(event_time : Int)"));
+    let report = run_lean(
+        &bundle,
+        &LeanRunnerConfig {
+            executable: Some(bin),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        report.status,
+        LeanStatus::Proved,
+        "time guard proof failed: {:?}",
+        report.raw_output
+    );
+}
+
+#[test]
 fn lean_proves_stock_unbounded_and_catches_overdraw() {
     let Some(bin) = lean_bin() else { return };
     let stock_ir = compile_ir(STOCK);

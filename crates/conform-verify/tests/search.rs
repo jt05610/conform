@@ -7,6 +7,38 @@ use conform_verify::{find_counterexample, search, search_each, Broken, Search, S
 
 const STOCK: &str = include_str!("fixtures/numeric/stock.proto");
 const OVERDRAW: &str = include_str!("fixtures/numeric/overdraw.proto");
+const TIME_GUARD: &str = r#"syntax = "proto3";
+package timed;
+import "conform/options.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+message Job {
+  enum State { UNSPECIFIED = 0; STARTED = 1; FINISHED = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+  google.protobuf.Timestamp since = 2;
+  google.protobuf.Duration lead = 3;
+}
+service Jobs {
+  rpc Start(StartRequest) returns (StartResponse) {
+    option (conform.method).action = {
+      output: "Job.STARTED"
+      set: { field: "job.since" to: "event.time" }
+      set: { field: "job.lead" to: "request.lead" }
+    };
+  }
+  rpc Finish(JobRequest) returns (Done) {
+    option (conform.method).action = {
+      input: "Job.STARTED"
+      output: "Job.FINISHED"
+      guard: "event.time > job.since + job.lead"
+    };
+  }
+}
+message StartRequest { google.protobuf.Duration lead = 1; }
+message StartResponse { string job_id = 1; }
+message JobRequest { string job_id = 1; }
+message Done {}
+"#;
 
 fn ir_of(srcs: &[(&str, &str)]) -> Ir {
     let (ds, cel) = proto::compile_srcs("search", srcs);
@@ -90,6 +122,19 @@ fn a_lifecycle_is_searched_completely() {
     let r = searched(&jobs(false), objects(2));
     assert!(r.complete && r.broken.is_none(), "{r:?}");
     assert!(r.never_taken.is_empty() && r.never_reached.is_empty());
+}
+
+#[test]
+fn an_event_time_guard_can_become_true_after_a_caller_waits() {
+    for op in [">", "==", ">="] {
+        let src = TIME_GUARD.replace("event.time >", &format!("event.time {op}"));
+        let r = searched(&src, objects(1));
+        assert!(r.complete && r.broken.is_none(), "{op}: {r:?}");
+        assert!(
+            r.never_taken.is_empty() && r.never_reached.is_empty(),
+            "{op}: {r:?}"
+        );
+    }
 }
 
 #[test]

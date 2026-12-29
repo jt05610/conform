@@ -37,6 +37,7 @@ message Worker {
   }
   State state = 1;
   int32 load = 2;
+  string owner_id = 3 [(conform.field).reference = "jobs.Worker"];
 }
 
 // Sent by Assign and brought back to it by a channel.
@@ -61,6 +62,9 @@ service Jobs {
       guard: "job.state == Job.State.QUEUED"
       guard: "job.owner_id == worker.id"
       guard: "!job.urgent"
+      guard: "job.placed_at + job.lead > event.time"
+      guard: "job.lead == duration('8m')"
+      guard: "job.owner_id == helper.owner_id"
       set: { field: "job.cost" to: "request.budget + job.base" }
       set: { field: "job.owner_id" to: "request.owner_id" }
       set: { field: "job.placed_at" to: "event.time" }

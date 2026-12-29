@@ -98,7 +98,9 @@ fn lower_action(ir: &Ir, a: &ActionIr) -> c::TransitionDecl {
             object_type: ir.types[r.ty].name.clone(),
             min: r.min,
             max: r.max,
-            input: if r.inputs.len() > 1 {
+            input: if r.whole_place {
+                c::InputMode::WholePlace
+            } else if r.inputs.len() > 1 {
                 c::InputMode::Any
             } else {
                 c::InputMode::All

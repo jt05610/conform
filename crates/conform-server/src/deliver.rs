@@ -67,7 +67,7 @@ pub fn name(engine: &mut Engine, services: &[Service]) -> Result<(), EngineError
         let (package, calls, unsent) = (named.package, named.waiting, named.unsent);
         if services.iter().all(|s| s.package != package) {
             say(&format!(
-                "warning: {package} has a service, and this server does not call it. {} waiting, and each new step adds one, until a server runs with --service {package}=HOST:PORT", count(calls, "call")
+                "warning: {package} has a service, and this server does not call it. {} waiting, and each new transition adds one, until a server runs with --service {package}=HOST:PORT", count(calls, "call")
             ));
             continue;
         }
@@ -80,7 +80,7 @@ pub fn name(engine: &mut Engine, services: &[Service]) -> Result<(), EngineError
         if unsent > 0 {
             say(&format!(
                 "{} of {package} from before it had a service will not be sent to it",
-                count(unsent, "step")
+                count(unsent, "transition")
             ));
         }
     }

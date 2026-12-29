@@ -44,7 +44,7 @@ fn baking(c: &Checker) -> ExecutionState {
 fn refused(c: &Checker, st: &ExecutionState, t: &str, pairs: &[(&str, &str)]) -> Violation {
     let mut after = st.clone();
     let v = fire(c, &mut after, t, pairs).expect_err("refused");
-    assert_eq!(&after, st, "a refused step changes nothing");
+    assert_eq!(&after, st, "a refused transition changes nothing");
     v
 }
 

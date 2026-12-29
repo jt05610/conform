@@ -127,7 +127,7 @@ fn stuck(new: &Ir, change: &conform_core::migration::MigrationIr) -> Vec<String>
             let leaves = arcs.any(|a| !a.created && a.ty == ty && a.inputs.contains(&s.to_index));
             if !leaves && !new.types[ty].terminal.contains(&s.to_index) {
                 out.push(format!(
-                    "A {0} that is {1} now would be {2} for ever: {2} is not a terminal state, and no step of the new model takes a {0} out of it.",
+                    "A {0} that is {1} now would be {2} for ever: {2} is not a terminal state, and no transition of the new model takes a {0} out of it.",
                     t.name, s.from, s.to
                 ));
             }

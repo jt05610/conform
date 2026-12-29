@@ -8,7 +8,7 @@
 // transitive sets, or one `protoc --include_imports` set). Checked are the guards, set values and `emit` literals of a
 // step, the invariants of an object or a place, the (buf.validate.message) rules of an object, the `leave_by` of a
 // state, a place or a channel, and the request that each receiver of a channel gets. Types come from the descriptor
-// sets. The firing time `event.time` can be read in a set value and in the `leave_by` of a channel.
+// sets and guards. The firing time `event.time` can be read in an action guard, a set value and in the `leave_by` of a channel.
 //
 // With --migration the descriptor sets are the OLD model's, and only the migration is checked:
 // each `field { value }` of a conform.Migration textproto is an integer expression (or a bool form) over `old`, the old
@@ -682,7 +682,7 @@ func (m *model) compile(env *cel.Env, site Site, src string, want *cel.Type, req
 		return
 	}
 	w := &walker{m: m, a: ast.NativeRep(), site: site, request: request,
-		time: want != nil && (want.IsExactType(cel.TimestampType) || want.IsExactType(cel.DurationType)), data: guard}
+		time: (want != nil && (want.IsExactType(cel.TimestampType) || want.IsExactType(cel.DurationType))) || site.Option == "conform.action.guard", data: guard}
 	// A nil want is a migration field: an integer expression, or one of the few forms of a bool or a time.
 	out := ast.OutputType()
 	switch {
@@ -849,7 +849,7 @@ func (w *walker) value(e celast.Expr) {
 	}
 	if op := s.Operand(); op.Kind() == celast.IdentKind && op.AsIdent() == "event" {
 		if s.FieldName() != "time" || !w.time {
-			w.bad(e, "`event.time` is the firing's time, read only in a `set` of a timestamp or duration")
+		w.bad(e, "`event.time` is the firing's time, read in a timestamp or duration `set` or action guard")
 		}
 		return
 	}
@@ -864,7 +864,7 @@ func (w *walker) value(e celast.Expr) {
 		return
 	}
 	if f := w.fieldOf(ot, s.FieldName()); f == nil || f.IsList() || f.IsMap() || !(intKind(f.Kind()) || f.Kind() == protoreflect.BoolKind || (w.time && (isWellKnown(f, "google.protobuf.Timestamp") || isWellKnown(f, "google.protobuf.Duration")))) {
-		w.bad(e, fmt.Sprintf("field `%s` is not an integer (int32, int64, sint32, sint64, sfixed32 or sfixed64) or a bool, nor a timestamp or duration where a `set` or `leave_by` takes one", s.FieldName()))
+		w.bad(e, fmt.Sprintf("field `%s` is not an integer (int32, int64, sint32, sint64, sfixed32 or sfixed64) or a bool, nor a timestamp or duration where a `set`, `leave_by` or guard takes one", s.FieldName()))
 	}
 }
 
@@ -938,6 +938,11 @@ func (w *walker) call(e celast.Expr) {
 		for _, a := range args {
 			w.expr(a)
 		}
+	case overloads.LessTimestamp, overloads.LessEqualsTimestamp, overloads.GreaterTimestamp, overloads.GreaterEqualsTimestamp,
+		overloads.LessDuration, overloads.LessEqualsDuration, overloads.GreaterDuration, overloads.GreaterEqualsDuration:
+		for _, a := range args {
+			w.expr(a)
+		}
 	case overloads.StringToDuration:
 		w.duration(e, args[0])
 	case overloads.MultiplyInt64:
@@ -999,10 +1004,16 @@ func (w *walker) equality(e, l, r celast.Expr) {
 	lt, rt := w.a.GetType(l.ID()), w.a.GetType(r.ID())
 	switch {
 	case lt.Kind() == types.IntKind && rt.Kind() == types.IntKind,
-		lt.Kind() == types.BoolKind && rt.Kind() == types.BoolKind:
+		lt.Kind() == types.BoolKind && rt.Kind() == types.BoolKind,
+		lt.IsExactType(cel.TimestampType) && rt.IsExactType(cel.TimestampType),
+		lt.IsExactType(cel.DurationType) && rt.IsExactType(cel.DurationType):
 		w.expr(l)
 		w.expr(r)
 	case w.site.Option == "conform.action.guard" && (w.isID(l) && w.isReference(r) || w.isReference(l) && w.isID(r)):
+	case w.site.Option == "conform.action.guard" && w.isReference(l) && w.isReference(r):
+		if w.referenceType(l) != w.referenceType(r) {
+			w.bad(e, "references in a guard must name the same kind of object")
+		}
 	default:
 		msg := "`==` and `!=` compare integers, bools, or a `state` with an enum value"
 		if w.site.Option == "conform.action.guard" {
@@ -1023,6 +1034,14 @@ func (w *walker) isReference(e celast.Expr) bool {
 	}
 	f := w.fieldOf(w.a.GetType(e.AsSelect().Operand().ID()), e.AsSelect().FieldName())
 	return f != nil && !f.IsList() && w.m.reference(f) != ""
+}
+
+func (w *walker) referenceType(e celast.Expr) string {
+	if !w.isReference(e) {
+		return ""
+	}
+	f := w.fieldOf(w.a.GetType(e.AsSelect().Operand().ID()), e.AsSelect().FieldName())
+	return string(w.m.object(f.Parent().ParentFile().Package(), w.m.reference(f)))
 }
 
 func (w *walker) ofObject(e celast.Expr) bool {

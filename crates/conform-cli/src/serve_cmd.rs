@@ -11,13 +11,13 @@ pub struct ServeArgs {
     /// The folder written by `conform prove` or `conform migrate`.
     #[arg(value_name = "APP.conform")]
     pub folder: PathBuf,
-    /// The Postgres database that the steps are recorded in.
+    /// The Postgres database that firings are recorded in.
     #[arg(long, value_name = "postgres://...")]
     pub db: String,
     /// The address to serve on. There is no authentication: keep it private.
     #[arg(long, value_name = "HOST:PORT", default_value = "127.0.0.1:7400")]
     pub listen: String,
-    /// Your own service for one net: it gets every recorded step of the net. Can be given for each net.
+    /// Your own service for one net: it gets every recorded firing of the net. Can be given for each net.
     #[arg(long, value_name = "PACKAGE=HOST:PORT")]
     pub service: Vec<String>,
 }

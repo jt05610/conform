@@ -140,7 +140,7 @@ impl<'a> Cx<'a> {
     }
 
     /// `to` with a request that has every field of the message `from` with the same name. tools/celcheck writes the same text.
-    fn receiver(&mut self, from: &str, to: &str, span: Span) -> ReceiverOpt {
+    fn receiver(&mut self, from: &str, to: &str, index: usize, span: Span) -> ReceiverOpt {
         let rpc = self.rpc_name(to, span);
         let message = self.pool.get_message_by_name(from);
         let request = message.zip(self.rpc(&rpc)).map(|(message, method)| {
@@ -152,6 +152,7 @@ impl<'a> Cx<'a> {
         ReceiverOpt {
             rpc,
             request: request.unwrap_or_default(),
+            index,
         }
     }
 
@@ -265,7 +266,7 @@ impl<'a> Cx<'a> {
                         }
                         _ => {
                             self.error("cel_type", span, format!(
-                                "emitted field `{name}` holds ids of {}: set it from `request.<f>`, where `f` is the id of a {} that the step moves or a request field with (conform.field).reference = \"{}\", or from `<object>.<field>`, which is a reference to {}",
+                                "emitted field `{name}` holds ids of {}: set it from `request.<f>`, where `f` is the id of a {} that the transition moves or a request field with (conform.field).reference = \"{}\", or from `<object>.<field>`, which is a reference to {}",
                                 ir.types[target].name, ir.types[target].name, ir.types[target].name, ir.types[target].name
                             ));
                         }
@@ -382,18 +383,51 @@ impl<'a> Cx<'a> {
                 let span = self.at(f.index(), &[], &channel_path(&f, i));
                 let mut receivers = |l: &[String]| -> Vec<ReceiverOpt> {
                     l.iter()
-                        .map(|to| self.receiver(&w.from, to, span))
+                        .enumerate()
+                        .map(|(j, to)| self.receiver(&w.from, to, j, span))
                         .collect()
                 };
-                let c = ChannelOpt {
-                    to: receivers(&w.to),
-                    on_leave_by: receivers(&w.on_leave_by),
-                    from: w.from.clone(),
-                    leave_by: w.leave_by.clone(),
+                let to = receivers(&w.to);
+                let late = receivers(&w.on_leave_by);
+                let channels = if w.fan_out {
+                    if w.to.is_empty() {
+                        self.error(
+                            "bad_option",
+                            span,
+                            format!("fan-out channel from `{}` has no receiver (`to`)", w.from),
+                        );
+                    }
+                    if !w.leave_by.is_empty() || !w.on_leave_by.is_empty() {
+                        self.error(
+                            "bad_option",
+                            span,
+                            format!(
+                                "fan-out channel from `{}` cannot use `leave_by` or `on_leave_by`",
+                                w.from
+                            ),
+                        );
+                    }
+                    to.into_iter()
+                        .map(|r| ChannelOpt {
+                            to: vec![r],
+                            on_leave_by: vec![],
+                            from: w.from.clone(),
+                            leave_by: String::new(),
+                            fan_out: true,
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![ChannelOpt {
+                        to,
+                        on_leave_by: late,
+                        from: w.from.clone(),
+                        leave_by: w.leave_by.clone(),
+                        fan_out: false,
+                    }]
                 };
                 scan_of(&mut scans, f.package_name(), span)
                     .channels
-                    .push((f.index(), i, c));
+                    .extend(channels.into_iter().map(|c| (f.index(), i, c)));
             }
         }
         // A part may have objects only, which the steps of a composite move.
@@ -705,7 +739,7 @@ impl<'a> Cx<'a> {
             );
             if from.is_empty() && self.sent.contains(msg.full_name()) {
                 let text = format!(
-                    "a step of the composite {} sends {}: only a step of a part can send a message",
+                    "a transition of the composite {} sends {}: only a transition of a part can send a message",
                     sc.package,
                     msg.full_name()
                 );
@@ -778,7 +812,7 @@ impl<'a> Cx<'a> {
                 );
                 self.error("unknown_output", span, text);
             }
-            if c.to.is_empty() {
+            if c.to.is_empty() && !c.fan_out {
                 let text = format!("channel from `{}` has no receiver (`to`)", c.from);
                 self.error("bad_option", span, text);
             }
@@ -828,6 +862,14 @@ impl<'a> Cx<'a> {
                 // The message can never be taken without the id of each object that the receiver takes. Conform makes the
                 // id of a new one, unless the request gives it.
                 for arc in &action.arc_variables {
+                    if arc.max > 1 {
+                        self.error(
+                            "bad_arc",
+                            span,
+                            "a channel receiver requires scalar arc variables".to_string(),
+                        );
+                        continue;
+                    }
                     if arc.created && arc.supplied_by.is_none()
                         || literal.fields().any(|(name, _)| name == arc.field)
                     {

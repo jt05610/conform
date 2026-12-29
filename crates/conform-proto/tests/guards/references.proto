@@ -1,0 +1,39 @@
+syntax = "proto3";
+package refs;
+import "conform/options.proto";
+
+message Resource {
+  enum State { UNSPECIFIED = 0; OPEN = 1; }
+  State state = 1;
+}
+message Left {
+  enum State { UNSPECIFIED = 0; OPEN = 1; }
+  State state = 1;
+  string resource_id = 2 [(conform.field).reference = "Resource"];
+}
+message Right {
+  enum State { UNSPECIFIED = 0; OPEN = 1; }
+  State state = 1;
+  string resource_id = 2 [(conform.field).reference = "Resource"];
+}
+
+service C {
+  rpc Make(MakeRequest) returns (MakeResponse) {
+    option (conform.method).action = {
+      output: ["Left.OPEN(left)", "Right.OPEN(right)"]
+      set: { field: "left.resource_id" to: "request.resource_id" }
+      set: { field: "right.resource_id" to: "request.resource_id" }
+    };
+  }
+  rpc Join(JoinRequest) returns (JoinResponse) {
+    option (conform.method).action = {
+      input: ["Left.OPEN(left)", "Right.OPEN(right)"]
+      output: ["Left.OPEN(left)", "Right.OPEN(right)"]
+      guard: "left.resource_id == right.resource_id"
+    };
+  }
+}
+message MakeRequest { string resource_id = 1 [(conform.field).reference = "Resource"]; }
+message MakeResponse { string left_id = 1; string right_id = 2; }
+message JoinRequest { string left_id = 1; string right_id = 2; }
+message JoinResponse {}

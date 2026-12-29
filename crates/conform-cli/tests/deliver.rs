@@ -773,7 +773,9 @@ fn steps_from_before_the_service_are_counted_and_not_sent() {
     let service = Service::willing();
     let address = service.serve();
     let (mut server, caller) = app.serve(&[("todo", &address)]);
-    let line = server.said("2 steps of todo").expect("a line about them");
+    let line = server
+        .said("2 transitions of todo")
+        .expect("a line about them");
     assert!(line.contains("not be sent"), "{line}");
     caller.start("milk", "ann");
     app.all_delivered();
@@ -790,7 +792,7 @@ fn one_is_not_many() {
     caller.person("ann");
     server.kill();
     let (server, _) = app.serve(&[("todo", &nobody())]);
-    server.said("1 step of todo").expect("one step");
+    server.said("1 transition of todo").expect("one step");
 }
 
 #[test]

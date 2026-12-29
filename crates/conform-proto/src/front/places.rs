@@ -267,14 +267,41 @@ impl<'a> Cx<'a> {
             };
             let text = format!("rpc {} {text}", method.name());
             self.d.push(Diagnostic::error("not_conserved", span, text).hint(
-                "an object is in one place before the step and in one after it; two objects of one kind need names, as in \"Oven.FREE(first)\"",
+                "an object is in one place before firing and in one after it; two objects of one kind need names, as in \"Oven.FREE(first)\"",
             ));
         }
         let mut arcs = vec![];
+        for name in &opt.all {
+            if !vars.iter().any(|v| &v.name == name) {
+                self.error("bad_arc", span, format!("unknown variable `{name}` in all"));
+            }
+        }
         for v in vars {
             let created = v.from.is_empty();
             let field = format!("{}_id", v.name);
-            let supplied = self.id_field(method, &field, created, span);
+            let whole_place = opt.all.contains(&v.name);
+            let id = method.input().get_field_by_name(&field);
+            let repeated = id.as_ref().is_some_and(|f| f.is_list());
+            let supplied = !whole_place && self.id_field(method, &field, created, span);
+            if whole_place && (id.is_some() || v.from.first().map(Vec::len) != Some(1)) {
+                self.error(
+                    "bad_arc",
+                    span,
+                    format!("all needs one input place and no request field `{field}`"),
+                );
+            }
+            if (whole_place || repeated)
+                && (created
+                    || opt.spontaneous
+                    || vectors.iter().any(|(_, _, names)| names.contains(&v.name)))
+            {
+                self.error(
+                    "bad_arc",
+                    span,
+                    "a variable arc needs an existing object in a unary place and a caller"
+                        .to_string(),
+                );
+            }
             let inputs = v.from.first().cloned().unwrap_or_default();
             let to = v.to.first().cloned().unwrap_or_default();
             // To one of several places is only back to where it was.
@@ -293,8 +320,9 @@ impl<'a> Cx<'a> {
             arcs.push(ArcVariableIr {
                 name: v.name,
                 ty: v.ty,
-                min: 1,
-                max: 1,
+                whole_place,
+                min: u32::from(!repeated),
+                max: if whole_place || repeated { u32::MAX } else { 1 },
                 created,
                 supplied_by: (created && supplied).then(|| field.clone()),
                 field,
@@ -335,13 +363,14 @@ impl<'a> Cx<'a> {
             None => {
                 let text = format!("{} has no field `{name}`", request.name());
                 self.d.push(
-                    Diagnostic::error("bad_arc", span, text)
-                        .hint("a request names each object that the step takes: add the field"),
+                    Diagnostic::error("bad_arc", span, text).hint(
+                        "a request names each object that the transition takes: add the field",
+                    ),
                 );
             }
             Some(f) => {
                 let optional = f.field_descriptor_proto().proto3_optional();
-                if f.kind() != Kind::String || f.is_list() || f.is_map() || optional {
+                if f.kind() != Kind::String || (created && f.is_list()) || f.is_map() || optional {
                     let text = format!("field `{name}` has to hold the id of one object");
                     self.d.push(
                         Diagnostic::error("bad_arc", span, text)
@@ -462,13 +491,13 @@ impl<'a> Cx<'a> {
             let own = own.filter_map(|m| self.pool.get_message_by_name(m));
             if let Some(o) = own.into_iter().find(|m| m.package_name() == pkg) {
                 let text = format!(
-                    "a step of {pkg} moves {}, an object of another package, but {pkg} has the object {} of its own",
+                    "a transition of {pkg} moves {}, an object of another package, but {pkg} has the object {} of its own",
                     message.full_name(),
                     o.name()
                 );
                 self.d.push(
                     Diagnostic::error("foreign_object", span, text)
-                        .hint("put the step into a package above both"),
+                        .hint("put the transition into a package above both"),
                 );
                 return None;
             }
