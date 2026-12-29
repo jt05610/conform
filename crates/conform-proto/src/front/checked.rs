@@ -386,7 +386,7 @@ impl<'a> Tr<'a> {
     }
 
     /// A reference field on an object moved by the action, together with the kind it names.
-    fn reference_field(&self, e: &Expr) -> Option<(&'a ArcVariableIr, &'a str, usize)> {
+    pub fn reference_field(&self, e: &Expr) -> Option<(&'a ArcVariableIr, &'a str, usize)> {
         let s = e.select_expr.as_ref()?;
         let name = &s.operand.ident_expr.as_ref()?.name;
         let arc = self.scope.arc_variables.iter().find(|r| &r.name == name)?;
@@ -395,6 +395,167 @@ impl<'a> Tr<'a> {
             .iter()
             .find(|a| a.name == s.field)?;
         Some((arc, attr.name.as_str(), attr.reference?))
+    }
+
+    /// Reference equality for `select.where`: `<var>.<ref_attr> == <rhs>` (in either order).
+    pub fn select_filter(&mut self, var: &str) -> Option<crate::ir::SelectFilterIr> {
+        let e = self.root();
+        if self.overload(e) != "equals" {
+            self.unsupported("a `select` condition other than `==`");
+            return None;
+        }
+        let [l, r] = &e.call_expr.as_ref()?.args[..] else {
+            self.unsupported("this `select` condition");
+            return None;
+        };
+        let (left_ref, right_ref) = (self.reference_field(l), self.reference_field(r));
+        let ((arc, attr, target), other) = match (left_ref, right_ref) {
+            (Some(a), Some(b)) if a.0.name == var && b.0.name == var => {
+                self.d.push(Diagnostic::error(
+                    "bad_arc",
+                    self.span,
+                    format!("`select` for `{var}` must compare `{var}` with a scalar object or request field"),
+                ));
+                return None;
+            }
+            (Some(a), _) if a.0.name == var => (a, r),
+            (_, Some(b)) if b.0.name == var => (b, l),
+            _ => {
+                self.d.push(Diagnostic::error(
+                    "bad_arc",
+                    self.span,
+                    format!("`select` for `{var}` must compare a reference field of `{var}`, like `{var}.order_id == request.order_id`"),
+                ));
+                return None;
+            }
+        };
+        let _ = arc;
+        let operand = if let Some(of) = self.own_id(other) {
+            if of.name == var || of.created || of.min != 1 || of.max != 1 {
+                self.d.push(Diagnostic::error(
+                    "bad_arc",
+                    self.span,
+                    format!(
+                        "`{}.id` in `select` must be an existing scalar arc variable",
+                        of.name
+                    ),
+                ));
+                return None;
+            }
+            if of.ty != target {
+                self.d.push(Diagnostic::error(
+                    "cel_type",
+                    self.span,
+                    format!(
+                        "`{var}.{attr}` is the id of a {}, and `{}` is a {}",
+                        self.scope.types[target].name, of.name, self.scope.types[of.ty].name
+                    ),
+                ));
+                return None;
+            }
+            Operand::Id {
+                arc_variable: of.name.clone(),
+            }
+        } else if let Some((other_arc, other_attr, other_target)) = self.reference_field(other) {
+            if other_arc.name == var
+                || other_arc.created
+                || other_arc.min != 1
+                || other_arc.max != 1
+            {
+                self.d.push(Diagnostic::error(
+                    "bad_arc",
+                    self.span,
+                    format!(
+                        "`{}.{other_attr}` in `select` must be an existing scalar arc variable",
+                        other_arc.name
+                    ),
+                ));
+                return None;
+            }
+            if other_target != target {
+                self.d.push(Diagnostic::error(
+                    "cel_type",
+                    self.span,
+                    format!(
+                        "`{var}.{attr}` refers to {}, and `{}.{other_attr}` refers to {}",
+                        self.scope.types[target].name,
+                        other_arc.name,
+                        self.scope.types[other_target].name,
+                    ),
+                ));
+                return None;
+            }
+            Operand::Attr {
+                arc_variable: other_arc.name.clone(),
+                attribute: other_attr.to_string(),
+            }
+        } else if let Some(field) = other.request_field() {
+            if let Some(of) = self
+                .scope
+                .arc_variables
+                .iter()
+                .find(|r| r.field == field && !r.created && r.min == 1 && r.max == 1)
+            {
+                if of.ty != target {
+                    self.d.push(Diagnostic::error(
+                        "cel_type",
+                        self.span,
+                        format!(
+                            "`{var}.{attr}` is the id of a {}, and `request.{field}` names a {}",
+                            self.scope.types[target].name, self.scope.types[of.ty].name
+                        ),
+                    ));
+                    return None;
+                }
+                Operand::Id {
+                    arc_variable: of.name.clone(),
+                }
+            } else if let Some(p) = self.scope.params.iter().find(|p| p.name == field) {
+                if p.reference != Some(target) {
+                    self.d.push(Diagnostic::error(
+                        "cel_type",
+                        self.span,
+                        format!(
+                            "`request.{field}` must have (conform.field).reference = \"{}\"",
+                            self.scope.types[target].name
+                        ),
+                    ));
+                    return None;
+                }
+                Operand::Param {
+                    name: field.to_string(),
+                }
+            } else {
+                self.d.push(Diagnostic::error(
+                    "cel_type",
+                    self.span,
+                    format!(
+                        "`request.{field}` must have (conform.field).reference = \"{}\"",
+                        self.scope.types[target].name
+                    ),
+                ));
+                return None;
+            }
+        } else {
+            self.d.push(Diagnostic::error(
+                "cel_type",
+                self.span,
+                format!(
+                    "`{var}.{attr}` must be compared with a request reference, a scalar object's `.id`, or a scalar object's reference field"
+                ),
+            ));
+            return None;
+        };
+        Some(crate::ir::SelectFilterIr {
+            attribute: attr.to_string(),
+            value: ExprIr {
+                terms: vec![Term {
+                    negative: false,
+                    operand,
+                }],
+            },
+            span: self.span,
+        })
     }
 
     pub fn guard(&mut self, e: &Expr) -> Option<Option<GuardIr>> {

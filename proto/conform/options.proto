@@ -25,7 +25,17 @@ message Action {
   bool spontaneous = 6;
   // Bind all tokens of a unary input place by variable name. No request id is needed.
   repeated string all = 8;
+  // Bind every token of an input place whose reference equals a value the firing already has (possibly none).
+  // No request id is needed.
+  repeated Select select = 9;
   string activity = 7; // OCEL activity name in the log; empty = the rpc name. Unique across the model
+}
+
+// A variable arc whose binding is every token of its input place(s) satisfying `where`
+// (a reference equality) and any correlation input place(s) it appears on.
+message Select {
+  string var = 1; // arc variable name from `input`
+  string where = 2; // optional when `var` is joined through a correlation place; CEL reference equality otherwise
 }
 
 // A field that the action changes. A field that no `set` names keeps its value.
@@ -70,6 +80,9 @@ message Place {
   // What is true of every token as long as it is here: CEL of type bool over the fields of its objects. `conform prove`
   // shows it, and no action is refused for it. Each part between `&&` reads one object.
   repeated string invariant = 3;
+  // Tokens are correlation pairs that do not replace their objects' own states; an object may appear in several
+  // tokens of correlation places at once.
+  bool correlation = 4;
 }
 
 message Field {

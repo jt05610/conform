@@ -5,7 +5,7 @@ use crate::store::{self, ChangeRow, Expired, LinkRow, Loaded, Receipt, RelationR
 use crate::tokens;
 use crate::{Batch, Engine, EngineError};
 use conform_core::checker::{Checker, EventMeta};
-use conform_core::contracts::{Bindings, ExecutionState, ObjectRecord};
+use conform_core::contracts::{Bindings, ExecutionState, ObjectRecord, Operand};
 use conform_proto::ir::{place_id, ActionIr, Plain, StateIr};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -458,7 +458,7 @@ fn fire_step(
             .iter()
             .find(|r| &r.name == arc_variable)
         {
-            Some(r) if !r.created && !r.whole_place => {}
+            Some(r) if !r.created && !r.whole_place && r.select.is_none() => {}
             _ => {
                 return Err(EngineError::BadBinding(format!(
                     "arc variable `{arc_variable}` cannot be bound"
@@ -485,7 +485,11 @@ fn fire_step(
         ir.types[r.expect("checked above").ty].name.clone()
     };
     let mut selected = std::borrow::Cow::Borrowed(&req.bindings);
-    if action.arc_variables.iter().any(|r| r.whole_place) {
+    if action
+        .arc_variables
+        .iter()
+        .any(|r| r.whole_place || r.select.is_some())
+    {
         // All writers lock object rows or insert into object. Exclude both until commit so
         // no concurrent firing can add a token between reading the marking and firing.
         tx.batch_execute("LOCK TABLE object IN EXCLUSIVE MODE")?;
@@ -500,7 +504,150 @@ fn fire_step(
                 .to_mut()
                 .insert(r.name.clone(), rows.iter().map(|row| row.get(0)).collect());
         }
-        // The request alone cannot predict how large a whole-place firing will be.
+        for (ri, r) in action.arc_variables.iter().enumerate() {
+            let Some(sel) = &r.select else {
+                continue;
+            };
+            let ty = &ir.types[r.ty];
+            let mut sql = String::from(
+                "SELECT o.external_id FROM object_latest l JOIN object o ON o.id = l.id WHERE l.type = $1",
+            );
+            let mut strings: Vec<String> = vec![ty.name.clone()];
+            let mut string_lists: Vec<Vec<String>> = vec![];
+            let mut ints: Vec<i64> = vec![];
+            enum Arg {
+                Str(usize),
+                List(usize),
+                Int(usize),
+            }
+            let mut args: Vec<Arg> = vec![Arg::Str(0)];
+            let mut possible = true;
+
+            if !r.inputs.is_empty() {
+                let states: Vec<String> = r
+                    .inputs
+                    .iter()
+                    .map(|&s| ty.states[s].name.clone())
+                    .collect();
+                let idx = string_lists.len();
+                string_lists.push(states);
+                args.push(Arg::List(idx));
+                sql.push_str(&format!(" AND l.state = ANY(${})", args.len()));
+            }
+            for v in action
+                .vectors
+                .iter()
+                .filter(|v| v.input && ir.places[v.place].correlation)
+            {
+                let Some(pos) = v.variables.iter().position(|&x| x == ri) else {
+                    continue;
+                };
+                let other_var = &action.arc_variables[v.variables[1 - pos]];
+                let other_ty = &ir.types[other_var.ty].name;
+                let Some(other_ext) = selected.get(&other_var.name).and_then(|ids| ids.first())
+                else {
+                    possible = false;
+                    break;
+                };
+                let other_id: Option<i64> = tx
+                    .query_opt(
+                        "SELECT id FROM object WHERE type = $1 AND external_id = $2",
+                        &[other_ty, other_ext],
+                    )?
+                    .map(|row| row.get(0));
+                let Some(other_id) = other_id else {
+                    possible = false;
+                    break;
+                };
+                let p_idx = strings.len();
+                strings.push(ir.places[v.place].name.clone());
+                args.push(Arg::Str(p_idx));
+                let p_arg = args.len();
+                let o_idx = ints.len();
+                ints.push(other_id);
+                args.push(Arg::Int(o_idx));
+                let o_arg = args.len();
+                if pos == 1 {
+                    sql.push_str(&format!(
+                        " AND EXISTS (SELECT 1 FROM relation_latest rl WHERE rl.qualifier = ${p_arg} AND rl.source_id = ${o_arg} AND rl.target_id = o.id)"
+                    ));
+                } else {
+                    sql.push_str(&format!(
+                        " AND EXISTS (SELECT 1 FROM relation_latest rl WHERE rl.qualifier = ${p_arg} AND rl.source_id = o.id AND rl.target_id = ${o_arg})"
+                    ));
+                }
+            }
+            if possible {
+                if let Some(filter) = &sel.filter {
+                    let target: Option<String> = match filter
+                        .value
+                        .terms
+                        .first()
+                        .map(|t| &t.operand)
+                    {
+                        Some(Operand::Param { name }) => request
+                            .get(name)
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned),
+                        Some(Operand::Id { arc_variable }) => selected
+                            .get(arc_variable)
+                            .and_then(|ids| ids.first())
+                            .cloned(),
+                        Some(Operand::Attr {
+                            arc_variable,
+                            attribute,
+                        }) => {
+                            if let Some(other_ext) =
+                                selected.get(arc_variable).and_then(|ids| ids.first())
+                            {
+                                let other_ty = ty_name(arc_variable);
+                                tx.query_opt(
+                                    "SELECT l.attributes->>$3 FROM object_latest l JOIN object o ON o.id = l.id WHERE o.type = $1 AND o.external_id = $2",
+                                    &[&other_ty, other_ext, attribute],
+                                )?
+                                .and_then(|row| row.get::<_, Option<String>>(0))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(target) = target {
+                        let a_idx = strings.len();
+                        strings.push(filter.attribute.clone());
+                        args.push(Arg::Str(a_idx));
+                        let a_arg = args.len();
+                        let t_idx = strings.len();
+                        strings.push(target);
+                        args.push(Arg::Str(t_idx));
+                        let t_arg = args.len();
+                        sql.push_str(&format!(" AND l.attributes->>${a_arg} = ${t_arg}"));
+                    } else {
+                        possible = false;
+                    }
+                }
+            }
+            let ids: Vec<String> = if possible {
+                sql.push_str(" ORDER BY o.id");
+                let params: Vec<&(dyn postgres::types::ToSql + Sync)> = args
+                    .iter()
+                    .map(|a| match a {
+                        Arg::Str(i) => &strings[*i] as &(dyn postgres::types::ToSql + Sync),
+                        Arg::List(i) => &string_lists[*i] as &(dyn postgres::types::ToSql + Sync),
+                        Arg::Int(i) => &ints[*i] as &(dyn postgres::types::ToSql + Sync),
+                    })
+                    .collect();
+                tx.query(&sql, &params)?
+                    .iter()
+                    .map(|row| row.get(0))
+                    .collect()
+            } else {
+                vec![]
+            };
+            selected.to_mut().insert(r.name.clone(), ids);
+        }
+        // The request alone cannot predict how large a whole-place or select firing will be.
         crate::commands::check_event_size(model, action, &request, &selected)?;
     }
     let wanted: BTreeSet<(String, String)> = selected

@@ -152,6 +152,7 @@ impl Step {
         let span = Span::default();
         let arc = |(i, a): (usize, &Arc)| ArcVariableIr {
             whole_place: false,
+            select: None,
             name: ARCS[i].into(),
             field: format!("{}_id", ARCS[i]),
             ty: a.ty,

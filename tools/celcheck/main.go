@@ -348,6 +348,11 @@ func (m *model) action(env *cel.Env, md protoreflect.MethodDescriptor) error {
 	for i, g := range each(act, "guard") {
 		m.compile(env, at("conform.action.guard", i), g.String(), cel.BoolType, req.FullName(), true)
 	}
+	for i, sel := range each(act, "select") {
+		if w := text(sel, "where"); w != "" {
+			m.compile(env, at("conform.action.select", i), w, cel.BoolType, req.FullName(), true)
+		}
+	}
 	for i, s := range each(act, "set") {
 		m.set(env, at("conform.action.set", i), text(s, "field"), text(s, "to"), moved, req.FullName())
 	}
@@ -694,6 +699,13 @@ func (m *model) compile(env *cel.Env, site Site, src string, want *cel.Type, req
 		w.bad(w.a.Expr(), fmt.Sprintf("expression has type %s, want int, bool, timestamp or duration", out))
 	case want != nil && !out.IsExactType(want):
 		w.bad(w.a.Expr(), fmt.Sprintf("expression has type %s, want %s", out, want))
+	case site.Option == "conform.action.select":
+		if root := w.a.Expr(); root.Kind() == celast.CallKind && w.overload(root) == overloads.Equals {
+			args := root.AsCall().Args()
+			w.equality(root, args[0], args[1])
+		} else {
+			w.bad(w.a.Expr(), "`where` in `select` must be a single reference equality `==`, like `picked.order_id == request.order_id`")
+		}
 	default:
 		w.expr(w.a.Expr())
 	}
@@ -1003,6 +1015,28 @@ func (w *walker) equality(e, l, r celast.Expr) {
 	}
 	lt, rt := w.a.GetType(l.ID()), w.a.GetType(r.ID())
 	switch {
+	case w.site.Option == "conform.action.select":
+		if w.overload(e) != overloads.Equals {
+			w.bad(e, "`where` in `select` must be an equality `==` of references")
+			return
+		}
+		if w.isID(l) && w.isReference(r) || w.isReference(l) && w.isID(r) {
+			return
+		}
+		if w.isReference(l) && w.isReference(r) {
+			if w.referenceType(l) != w.referenceType(r) {
+				w.bad(e, "references in `select` must name the same kind of object")
+			}
+			return
+		}
+		if w.isReference(l) && w.isRequestString(r) || w.isRequestString(l) && w.isReference(r) {
+			if w.isRequestReference(l) && w.isReference(r) && w.requestReferenceType(l) != w.referenceType(r) ||
+				w.isReference(l) && w.isRequestReference(r) && w.referenceType(l) != w.requestReferenceType(r) {
+				w.bad(e, "references in `select` must name the same kind of object")
+			}
+			return
+		}
+		w.bad(e, "`where` in `select` compares a reference with a request reference, an object id, or another reference, like `picked.order_id == request.order_id`")
 	case lt.Kind() == types.IntKind && rt.Kind() == types.IntKind,
 		lt.Kind() == types.BoolKind && rt.Kind() == types.BoolKind,
 		lt.IsExactType(cel.TimestampType) && rt.IsExactType(cel.TimestampType),
@@ -1038,6 +1072,30 @@ func (w *walker) isReference(e celast.Expr) bool {
 
 func (w *walker) referenceType(e celast.Expr) string {
 	if !w.isReference(e) {
+		return ""
+	}
+	f := w.fieldOf(w.a.GetType(e.AsSelect().Operand().ID()), e.AsSelect().FieldName())
+	return string(w.m.object(f.Parent().ParentFile().Package(), w.m.reference(f)))
+}
+
+func (w *walker) isRequestString(e celast.Expr) bool {
+	if !isMember(e, "request") {
+		return false
+	}
+	f := w.fieldOf(w.a.GetType(e.AsSelect().Operand().ID()), e.AsSelect().FieldName())
+	return f != nil && !f.IsList() && !f.IsMap() && f.Kind() == protoreflect.StringKind
+}
+
+func (w *walker) isRequestReference(e celast.Expr) bool {
+	if !w.isRequestString(e) {
+		return false
+	}
+	f := w.fieldOf(w.a.GetType(e.AsSelect().Operand().ID()), e.AsSelect().FieldName())
+	return f != nil && w.m.reference(f) != ""
+}
+
+func (w *walker) requestReferenceType(e celast.Expr) string {
+	if !w.isRequestReference(e) {
 		return ""
 	}
 	f := w.fieldOf(w.a.GetType(e.AsSelect().Operand().ID()), e.AsSelect().FieldName())

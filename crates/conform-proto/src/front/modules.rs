@@ -862,6 +862,9 @@ impl<'a> Cx<'a> {
                 // The message can never be taken without the id of each object that the receiver takes. Conform makes the
                 // id of a new one, unless the request gives it.
                 for arc in &action.arc_variables {
+                    if arc.select.is_some() {
+                        continue;
+                    }
                     if arc.max > 1 {
                         self.error(
                             "bad_arc",

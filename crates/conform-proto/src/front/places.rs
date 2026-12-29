@@ -3,12 +3,15 @@
 use super::*;
 use crate::ir::PlaceIr;
 
-/// A variable of a step, with the places it is taken from and put into. Of `"Job.QUEUED | Job.FAILED"` it is in one.
+/// A variable of a step, with the lifecycle places it is taken from and put into, plus any
+/// correlation places it appears in. Of `"Job.QUEUED | Job.FAILED"` it is in one.
 struct Variable {
     name: String,
     ty: usize,
     from: Vec<Vec<usize>>,
     to: Vec<Vec<usize>>,
+    corr_in: usize,
+    corr_out: usize,
 }
 
 /// The objects that a place holds: the type and the name of each, and the states of its type that say it is there.
@@ -41,6 +44,11 @@ impl<'a> Cx<'a> {
             let file = m.parent_file().index();
             let span = self.at(file, m.path(), &[NAME]);
             let pkg = m.package_name().to_string();
+            let correlation = self
+                .ext(&m.options(), "conform.message")
+                .and_then(|o| Some(o.as_message()?.get_field_by_name("place")?.into_owned()))
+                .and_then(|o| o.as_message()?.get_field_by_name("correlation")?.as_bool())
+                .unwrap_or(false);
             let (mut types, mut variables) = (vec![], vec![]);
             for f in m.fields() {
                 let at = self.at(file, f.path(), &[NAME]);
@@ -64,6 +72,14 @@ impl<'a> Cx<'a> {
             if types.len() != m.fields().len() {
                 continue; // reported
             }
+            if correlation && types.len() != 2 {
+                let text = format!(
+                    "correlation place {} must hold pairs of two objects",
+                    m.name()
+                );
+                self.error("bad_place", span, text);
+                continue;
+            }
             if types.len() < 2 {
                 let text = format!("the place {} holds fewer than two objects", m.name());
                 self.d.push(
@@ -72,20 +88,23 @@ impl<'a> Cx<'a> {
                 );
                 continue;
             }
-            for &t in &BTreeSet::from_iter(types.iter().copied()) {
-                ir.types[t].states.push(StateIr {
-                    name: m.name().to_string(),
-                    span,
-                    leave_by: None,
-                    on_leave_by: vec![],
-                    place: Some(ir.places.len()),
-                });
+            if !correlation {
+                for &t in &BTreeSet::from_iter(types.iter().copied()) {
+                    ir.types[t].states.push(StateIr {
+                        name: m.name().to_string(),
+                        span,
+                        leave_by: None,
+                        on_leave_by: vec![],
+                        place: Some(ir.places.len()),
+                    });
+                }
             }
             ir.places.push(PlaceIr {
                 name: m.name().to_string(),
                 package: pkg,
                 types,
                 variables,
+                correlation,
                 span,
             });
         }
@@ -102,6 +121,14 @@ impl<'a> Cx<'a> {
             let Some(Value::List(rules)) = rules else {
                 continue;
             };
+            if place.correlation && !rules.is_empty() {
+                self.error(
+                    "bad_place",
+                    place.span,
+                    format!("correlation place {} cannot have `invariant`", place.name),
+                );
+                continue;
+            }
             let element = match place.package.as_str() {
                 "" => place.name.clone(),
                 pkg => format!("{pkg}.{}", place.name),
@@ -204,6 +231,7 @@ impl<'a> Cx<'a> {
             let Some(found) = self.one_of(text, &pkg, ir, span) else {
                 continue;
             };
+            let is_corr = found.vector.is_some_and(|p| ir.places[p].correlation);
             if let Some(place) = found.vector {
                 let names = found.objects.iter().map(|o| o.1.clone()).collect();
                 vectors.push((input, place, names));
@@ -231,16 +259,26 @@ impl<'a> Cx<'a> {
                             ty,
                             from: vec![],
                             to: vec![],
+                            corr_in: 0,
+                            corr_out: 0,
                         });
                         vars.len() - 1
                     }
                 };
-                let side = if input {
-                    &mut vars[i].from
+                if is_corr {
+                    if input {
+                        vars[i].corr_in += 1;
+                    } else {
+                        vars[i].corr_out += 1;
+                    }
                 } else {
-                    &mut vars[i].to
-                };
-                side.push(states);
+                    let side = if input {
+                        &mut vars[i].from
+                    } else {
+                        &mut vars[i].to
+                    };
+                    side.push(states);
+                }
             }
         }
         let names = |ty: usize, states: &[usize]| -> String {
@@ -250,8 +288,10 @@ impl<'a> Cx<'a> {
             };
             states.iter().map(name).collect::<Vec<_>>().join(" or ")
         };
-        // Each object is in exactly one token before the step, unless it is new, and in exactly one after it.
-        for v in vars.iter().filter(|v| v.from.len() > 1 || v.to.len() != 1) {
+        // Each lifecycle object is in exactly one token before the step, unless it is new, and in exactly one after it.
+        for v in vars.iter().filter(|v| {
+            (!v.from.is_empty() || !v.to.is_empty()) && (v.from.len() > 1 || v.to.len() != 1)
+        }) {
             let all = |side: &[Vec<usize>]| {
                 let places: Vec<String> = side.iter().map(|p| names(v.ty, p)).collect();
                 places.join(" and ")
@@ -276,24 +316,80 @@ impl<'a> Cx<'a> {
                 self.error("bad_arc", span, format!("unknown variable `{name}` in all"));
             }
         }
-        for v in vars {
-            let created = v.from.is_empty();
-            let field = format!("{}_id", v.name);
-            let whole_place = opt.all.contains(&v.name);
-            let id = method.input().get_field_by_name(&field);
-            let repeated = id.as_ref().is_some_and(|f| f.is_list());
-            let supplied = !whole_place && self.id_field(method, &field, created, span);
-            if whole_place && (id.is_some() || v.from.first().map(Vec::len) != Some(1)) {
+        let mut seen_select = BTreeSet::new();
+        for sel in &opt.select {
+            if !vars.iter().any(|v| v.name == sel.var) {
                 self.error(
                     "bad_arc",
                     span,
-                    format!("all needs one input place and no request field `{field}`"),
+                    format!("unknown variable `{}` in select", sel.var),
+                );
+            } else if !seen_select.insert(sel.var.as_str()) {
+                self.error(
+                    "bad_arc",
+                    span,
+                    format!("variable `{}` appears twice in select", sel.var),
                 );
             }
+            if opt.all.iter().any(|n| n == &sel.var) {
+                self.error(
+                    "bad_arc",
+                    span,
+                    format!(
+                        "variable `{}` cannot be in both `all` and `select`",
+                        sel.var
+                    ),
+                );
+            }
+        }
+        for (_, place, vnames) in &vectors {
+            if ir.places[*place].correlation {
+                let sel_count = vnames
+                    .iter()
+                    .filter(|n| opt.select.iter().any(|s| &s.var == *n))
+                    .count();
+                if sel_count > 1 {
+                    self.error(
+                        "bad_arc",
+                        span,
+                        format!(
+                            "correlation place {} may bind at most one select variable per arc",
+                            ir.places[*place].name
+                        ),
+                    );
+                }
+            }
+        }
+        for v in vars {
+            let created = v.from.is_empty() && !v.to.is_empty();
+            let field = format!("{}_id", v.name);
+            let whole_place = opt.all.contains(&v.name);
+            let select_opt = opt.select.iter().find(|s| s.var == v.name);
+            let selected = select_opt.is_some();
+            let id = method.input().get_field_by_name(&field);
+            let repeated = !whole_place && !selected && id.as_ref().is_some_and(|f| f.is_list());
+            let supplied =
+                !whole_place && !selected && self.id_field(method, &field, created, span);
+            if whole_place
+                && (id.is_some()
+                    || v.from.first().map(Vec::len) != Some(1)
+                    || v.corr_in > 0
+                    || v.corr_out > 0)
+            {
+                self.error(
+                    "bad_arc",
+                    span,
+                    format!("all needs one unary input place and no request field `{field}`"),
+                );
+            }
+            let in_exclusive_vector = vectors
+                .iter()
+                .any(|(_, p, names)| !ir.places[*p].correlation && names.contains(&v.name));
+            let in_corr_vector = vectors
+                .iter()
+                .any(|(_, p, names)| ir.places[*p].correlation && names.contains(&v.name));
             if (whole_place || repeated)
-                && (created
-                    || opt.spontaneous
-                    || vectors.iter().any(|(_, _, names)| names.contains(&v.name)))
+                && (created || opt.spontaneous || in_exclusive_vector || in_corr_vector)
             {
                 self.error(
                     "bad_arc",
@@ -301,6 +397,39 @@ impl<'a> Cx<'a> {
                     "a variable arc needs an existing object in a unary place and a caller"
                         .to_string(),
                 );
+            }
+            if selected {
+                if id.is_some() {
+                    self.error(
+                        "bad_arc",
+                        span,
+                        format!("select needs no request field `{field}`"),
+                    );
+                }
+                if created || in_exclusive_vector {
+                    self.error(
+                        "bad_arc",
+                        span,
+                        "select needs an existing object in a unary or correlation place"
+                            .to_string(),
+                    );
+                }
+                if v.from.is_empty() && v.corr_in == 0 {
+                    self.error(
+                        "bad_arc",
+                        span,
+                        format!("select variable `{}` needs an input place", v.name),
+                    );
+                } else if select_opt.is_some_and(|s| s.where_.is_empty()) && v.corr_in == 0 {
+                    self.error(
+                        "bad_arc",
+                        span,
+                        format!(
+                            "select `{}` needs `where` or a correlation input place",
+                            v.name
+                        ),
+                    );
+                }
             }
             let inputs = v.from.first().cloned().unwrap_or_default();
             let to = v.to.first().cloned().unwrap_or_default();
@@ -321,8 +450,13 @@ impl<'a> Cx<'a> {
                 name: v.name,
                 ty: v.ty,
                 whole_place,
-                min: u32::from(!repeated),
-                max: if whole_place || repeated { u32::MAX } else { 1 },
+                select: selected.then_some(SelectIr { filter: None, span }),
+                min: u32::from(!(repeated || selected)),
+                max: if whole_place || repeated || selected {
+                    u32::MAX
+                } else {
+                    1
+                },
                 created,
                 supplied_by: (created && supplied).then(|| field.clone()),
                 field,
@@ -441,10 +575,18 @@ impl<'a> Cx<'a> {
         // One that is not there is reported already.
         let i = (ir.places.iter()).position(|p| p.name == m.name() && p.package == pkg)?;
         let p = &ir.places[i];
-        let there = |ty: usize| ir.types[ty].states.iter().position(|s| s.place == Some(i));
-        let objects = (p.types.iter().zip(&p.variables))
-            .map(|(&ty, name)| Some((ty, name.clone(), vec![there(ty)?])))
-            .collect::<Option<_>>()?;
+        let objects = if p.correlation {
+            p.types
+                .iter()
+                .zip(&p.variables)
+                .map(|(&ty, name)| (ty, name.clone(), vec![]))
+                .collect()
+        } else {
+            let there = |ty: usize| ir.types[ty].states.iter().position(|s| s.place == Some(i));
+            (p.types.iter().zip(&p.variables))
+                .map(|(&ty, name)| Some((ty, name.clone(), vec![there(ty)?])))
+                .collect::<Option<_>>()?
+        };
         Some(Found {
             objects,
             vector: Some(i),

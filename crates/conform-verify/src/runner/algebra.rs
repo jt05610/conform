@@ -437,6 +437,10 @@ fn columns(
                         }
                         continue;
                     }
+                    if v.inputs.is_empty() {
+                        next.push((c.clone(), *had, c_counts));
+                        continue;
+                    }
                     let (comps, comp_trunc) =
                         compositions_capped(k, v.inputs.len(), MAX_COLS_PER_ACTION - next.len());
                     if comp_trunc {

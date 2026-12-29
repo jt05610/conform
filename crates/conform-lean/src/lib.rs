@@ -298,14 +298,26 @@ pub fn validate_lean_config(ir: &Ir, config: &LeanConfig) -> Vec<LeanDiagnostic>
             ));
         }
         for (ri, arc) in action.arc_variables.iter().enumerate() {
-            if arc.output.is_none() && !arc.preserves() {
+            let in_corr = action
+                .vectors
+                .iter()
+                .any(|v| ir.places[v.place].correlation && v.variables.contains(&ri))
+                || action.ops.iter().any(|op| {
+                    ir.relations[op.relation].correlation
+                        && (op.from_arc_variable == ri || op.to_arc_variable == ri)
+                })
+                || action.requires.iter().any(|req| {
+                    ir.relations[req.relation].correlation
+                        && (req.owner_arc_variable == ri || req.member_arc_variable == ri)
+                });
+            if arc.output.is_none() && !arc.preserves() && !in_corr {
                 diagnostics.push(diag(
                     "unsupported_missing_output",
                     format!("/ir/actions/{ai}/arc_variables/{ri}/output"),
                     "each arc variable must produce an output state",
                 ));
             }
-            if !arc.created && arc.inputs.is_empty() {
+            if !arc.created && arc.inputs.is_empty() && !in_corr {
                 diagnostics.push(diag(
                     "unsupported_missing_input",
                     format!("/ir/actions/{ai}/arc_variables/{ri}/input"),

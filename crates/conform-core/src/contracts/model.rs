@@ -242,6 +242,23 @@ pub struct PlaceDecl {
     pub leave_by_of: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_leave_by: Vec<TransitionId>,
+    /// Correlation place: tokens are id pairs that do not replace their objects' own states.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub correlation: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectFilter {
+    pub attribute: String,
+    pub value: Expr,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectDecl {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<SelectFilter>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +274,10 @@ pub struct ArcVariableDecl {
     /// was taken from. Such an arc variable has input arcs and no output arc.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preserve: bool,
+    /// Exact synchronization: bind every token matching all input arcs of this variable (and
+    /// `filter`, if present), possibly empty (`min == 0`, `max == u32::MAX`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<SelectDecl>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +471,26 @@ impl NormalizedModel {
                     format!("a token in {:?} has no object {}", p.id, p.leave_by_of),
                 ));
             }
+            if p.correlation && p.place_type.len() != 2 {
+                d.push(Diagnostic::new(
+                    "bad_place",
+                    format!("/places/{i}/correlation"),
+                    format!(
+                        "correlation place {:?} must hold pairs of two object types",
+                        p.id
+                    ),
+                ));
+            }
+            if p.correlation && (p.leave_by.is_some() || !p.on_leave_by.is_empty()) {
+                d.push(Diagnostic::new(
+                    "bad_place",
+                    format!("/places/{i}/correlation"),
+                    format!(
+                        "correlation place {:?} cannot have leave_by or on_leave_by",
+                        p.id
+                    ),
+                ));
+            }
         }
         let mut tids = BTreeSet::new();
         let mut activities = BTreeSet::new();
@@ -564,18 +605,47 @@ impl NormalizedModel {
                             ),
                         ));
                     }
-                    // shortcut: a token with several ids moves alone; lists of such tokens when a model needs them.
+                    // Exclusive shared places hold scalar tokens; correlation places may bind at most one `select` variable.
                     if vars.len() > 1 {
-                        // It may come from one of several places, but not as a part of a token there.
-                        let one_of = a.direction == ArcDirection::Input;
-                        for r in vars.iter().filter(|r| {
-                            (r.min, r.max) != (1, 1) || r.preserve || one_of && !r.input.is_all()
-                        }) {
-                            d.push(Diagnostic::new(
-                                "joint_arc_not_single",
-                                loc.clone(),
-                                format!("arc variable {:?} is in a token with others, so it has to stand for one object and move", r.name),
-                            ));
+                        if p.correlation {
+                            let selected = vars.iter().filter(|r| r.select.is_some()).count();
+                            if selected > 1 {
+                                d.push(Diagnostic::new(
+                                    "joint_arc_not_single",
+                                    loc.clone(),
+                                    format!(
+                                        "correlation arc {:?} may bind at most one select variable",
+                                        a.id
+                                    ),
+                                ));
+                            }
+                            for r in vars
+                                .iter()
+                                .filter(|r| r.select.is_none() && (r.min, r.max) != (1, 1))
+                            {
+                                d.push(Diagnostic::new(
+                                    "joint_arc_not_single",
+                                    loc.clone(),
+                                    format!(
+                                        "arc variable {:?} in correlation arc {:?} must be scalar or select",
+                                        r.name, a.id
+                                    ),
+                                ));
+                            }
+                        } else {
+                            // It may come from one of several places, but not as a part of a token there.
+                            let one_of = a.direction == ArcDirection::Input;
+                            for r in vars.iter().filter(|r| {
+                                (r.min, r.max) != (1, 1)
+                                    || r.preserve
+                                    || one_of && !r.input.is_all()
+                            }) {
+                                d.push(Diagnostic::new(
+                                    "joint_arc_not_single",
+                                    loc.clone(),
+                                    format!("arc variable {:?} is in a token with others, so it has to stand for one object and move", r.name),
+                                ));
+                            }
                         }
                     }
                 }
@@ -604,13 +674,21 @@ impl NormalizedModel {
                         .with_hint("created objects do not exist before firing; remove the input arc or the creation declaration"));
                 }
             }
-            // With tokens of several ids an object could get lost, or be in two places: it has one token before and after.
-            if t.arcs.iter().any(|a| a.variables.len() > 1) {
+            let is_corr = |place: &PlaceId| self.place(place).is_some_and(|p| p.correlation);
+            // With tokens of several ids in exclusive shared places an object could get lost, or be in two places:
+            // it has one lifecycle token before and after.
+            if t.arcs
+                .iter()
+                .any(|a| a.variables.len() > 1 && !is_corr(&a.place))
+            {
                 for r in &t.arc_variables {
                     let (i, o) = (
-                        t.input_places(&r.name).count(),
-                        t.output_places(&r.name).count(),
+                        t.input_places(&r.name).filter(|p| !is_corr(p)).count(),
+                        t.output_places(&r.name).filter(|p| !is_corr(p)).count(),
                     );
+                    if i == 0 && o == 0 && !t.is_created(&r.name) {
+                        continue;
+                    }
                     let taken = if t.is_created(&r.name) {
                         i == 0
                     } else {
@@ -634,11 +712,10 @@ impl NormalizedModel {
                 }
             }
             for r in &t.arc_variables {
-                if r.preserve
-                    && (t.is_created(&r.name)
-                        || t.input_places(&r.name).next().is_none()
-                        || t.output_places(&r.name).next().is_some())
-                {
+                let non_corr_in = t.input_places(&r.name).filter(|p| !is_corr(p)).count();
+                let non_corr_out = t.output_places(&r.name).filter(|p| !is_corr(p)).count();
+                let corr_in = t.input_places(&r.name).filter(|p| is_corr(p)).count();
+                if r.preserve && (t.is_created(&r.name) || non_corr_in == 0 || non_corr_out > 0) {
                     d.push(Diagnostic::new(
                         "bad_preserve",
                         format!("{at}/arc_variables"),
@@ -649,7 +726,7 @@ impl NormalizedModel {
                     ));
                 }
                 if r.input == InputMode::WholePlace
-                    && (t.input_places(&r.name).count() != 1 || r.min != 1 || r.max != u32::MAX)
+                    && (non_corr_in != 1 || corr_in != 0 || r.min != 1 || r.max != u32::MAX)
                 {
                     d.push(Diagnostic::new(
                         "bad_arc",
@@ -657,7 +734,25 @@ impl NormalizedModel {
                         "All requires one variable input arc",
                     ));
                 }
-                if r.input == InputMode::Any && t.input_places(&r.name).count() < 2 {
+                if let Some(sel) = &r.select {
+                    if t.is_created(&r.name)
+                        || r.input == InputMode::WholePlace
+                        || r.min != 0
+                        || r.max != u32::MAX
+                        || (non_corr_in == 0 && corr_in == 0)
+                        || (sel.filter.is_none() && corr_in == 0)
+                    {
+                        d.push(Diagnostic::new(
+                            "bad_arc",
+                            format!("{at}/arc_variables"),
+                            format!(
+                                "select arc variable {:?} of {:?} requires existing input tokens (0..*) with a filter or correlation input",
+                                r.name, t.id
+                            ),
+                        ));
+                    }
+                }
+                if r.input == InputMode::Any && non_corr_in < 2 {
                     d.push(Diagnostic::new(
                         "any_needs_two_inputs",
                         format!("{at}/arc_variables"),
@@ -813,10 +908,17 @@ impl NormalizedModel {
             }
             Ok(scale)
         };
+        let is_ref_attr = |ty_name: &str, attribute: &str| {
+            self.object_type(ty_name).is_some_and(|ty| {
+                ty.attributes
+                    .iter()
+                    .any(|a| a.name == attribute && a.reference)
+            })
+        };
         let refers = |t: &TransitionDecl, v: &str, attribute: &str| {
-            let ty = (t.arc_variable(v).filter(|r| r.max == 1))
-                .and_then(|r| self.object_type(&r.object_type));
-            ty.is_some_and(|ty| (ty.attributes.iter()).any(|a| a.name == attribute && a.reference))
+            t.arc_variable(v)
+                .filter(|r| r.max == 1)
+                .is_some_and(|r| is_ref_attr(&r.object_type, attribute))
         };
         let one = |t: &TransitionDecl, v: &str| {
             t.arc_variable(v).is_some_and(|r| (r.min, r.max) == (1, 1))
@@ -918,6 +1020,50 @@ impl NormalizedModel {
                     }
                 }
             }
+            for (ri, r) in t.arc_variables.iter().enumerate() {
+                if let Some(filter) = r.select.as_ref().and_then(|s| s.filter.as_ref()) {
+                    let loc = format!("{at}/arc_variables/{ri}/select");
+                    let lhs_ok = is_ref_attr(&r.object_type, &filter.attribute);
+                    let rhs_ok = match &filter.value.terms[..] {
+                        [Term {
+                            negative: false,
+                            operand: Operand::Param { name },
+                        }] => t.params.iter().any(|p| p.name == *name && p.reference),
+                        [Term {
+                            negative: false,
+                            operand: Operand::Id { arc_variable },
+                        }] => {
+                            arc_variable != &r.name
+                                && one(t, arc_variable)
+                                && !t.is_created(arc_variable)
+                        }
+                        [Term {
+                            negative: false,
+                            operand:
+                                Operand::Attr {
+                                    arc_variable,
+                                    attribute,
+                                },
+                        }] => {
+                            arc_variable != &r.name
+                                && one(t, arc_variable)
+                                && !t.is_created(arc_variable)
+                                && refers(t, arc_variable, attribute)
+                        }
+                        _ => false,
+                    };
+                    if !(lhs_ok && rhs_ok) {
+                        err(
+                            "bad_arc",
+                            loc,
+                            format!(
+                                "select of {:?} on {:?}: where must equate a reference attribute with a reference parameter, scalar id, or scalar reference attribute",
+                                r.name, t.id
+                            ),
+                        );
+                    }
+                }
+            }
             let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
             for (ui, u) in t.updates.iter().enumerate() {
                 let loc = format!("{at}/updates/{ui}");
@@ -932,16 +1078,6 @@ impl NormalizedModel {
                     );
                     continue;
                 };
-                if r.max != 1 {
-                    err(
-                        "bad_update",
-                        loc.clone(),
-                        format!(
-                            "arc variable {:?} is a set; attributes need a single object",
-                            u.arc_variable
-                        ),
-                    );
-                }
                 let Some(sc) = attr_scale(&r.object_type, &u.attribute) else {
                     err(
                         "bad_update",
@@ -976,7 +1112,7 @@ impl NormalizedModel {
                 if let Some(v) = u.value.id_of() {
                     if !(one(t, v)
                         && u.op == UpdateOp::Set
-                        && refers(t, &u.arc_variable, &u.attribute))
+                        && is_ref_attr(&r.object_type, &u.attribute))
                     {
                         err(
                             "bad_update",

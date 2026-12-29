@@ -103,7 +103,10 @@ fn every_step_has_a_model_that_stands_for_it() {
 }
 
 const LEFT_OUT: [(&str, &str); 7] = [
-    ("Action.all", "variable arcs are covered by multi_state and the engine calls tests"),
+    (
+        "Action.all Action.select Select.var Select.where",
+        "variable and exact-synchronization arcs are covered by multi_state, search, preserve, and the engine tests",
+    ),
     (
         "Action.guard Action.set Set.field Set.to Field.decimal Field.reference FieldOptions.field",
         "they only forbid steps, or hold the values that do, and the search asks the checker about both: \
@@ -123,8 +126,8 @@ const LEFT_OUT: [(&str, &str); 7] = [
         "who fires a transition and when, and a name: the test `runs` of conform-cli has them, with the engine to ask",
     ),
     (
-        "State.interface Message.place",
-        "a place of several objects: prove.rs of conform-cli has the models",
+        "State.interface Message.place Place.correlation",
+        "a place of several objects: prove.rs of conform-cli, multi_state, preserve, and engine tests have the models",
     ),
     (
         "Migration.type TypeMigration.name TypeMigration.state TypeMigration.field \

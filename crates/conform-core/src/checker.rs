@@ -390,7 +390,9 @@ impl<'m> Checker<'m> {
     fn not_in(&self, state: &ExecutionState, places: &[&PlaceId], id: &ObjectId) -> Violation {
         let name = |p: &PlaceId| self.model.place(p).map_or(p.clone(), |p| p.state.clone());
         let needs: Vec<String> = places.iter().map(|p| name(p)).collect();
-        let is = state.marking.iter().find(|(_, held)| held.contains(id));
+        let is = state.marking.iter().find(|(p, held)| {
+            !self.model.place(p).is_some_and(|pl| pl.correlation) && held.contains(id)
+        });
         let is = is.map(|(p, _)| name(p));
         let object = shown(self.names, id);
         net(
@@ -568,10 +570,37 @@ impl<'m> Checker<'m> {
                         r.preserve,
                     )
                 }
-                // Each of them binds exactly one object (validated).
                 all => {
-                    let ids = all.iter().flat_map(|v| bindings[v].iter().cloned());
-                    (vec![ids.collect()], false, false)
+                    // At most one variable in a correlation arc may be a `select` set; all others are scalar.
+                    let sel_pos = all
+                        .iter()
+                        .position(|v| t.arc_variable(v).is_some_and(|r| r.select.is_some()));
+                    let tokens = match sel_pos {
+                        Some(pos) => bindings[&all[pos]]
+                            .iter()
+                            .map(|id| {
+                                all.iter()
+                                    .enumerate()
+                                    .map(|(i, v)| {
+                                        if i == pos {
+                                            id.clone()
+                                        } else {
+                                            bindings[v]
+                                                .iter()
+                                                .next()
+                                                .expect("scalar binding")
+                                                .clone()
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .collect(),
+                        None => {
+                            let ids = all.iter().flat_map(|v| bindings[v].iter().cloned());
+                            vec![ids.collect()]
+                        }
+                    };
+                    (tokens, false, false)
                 }
             };
             if a.direction == ArcDirection::Output {
@@ -579,7 +608,9 @@ impl<'m> Checker<'m> {
                 continue;
             }
             let places: Vec<&PlaceId> = if any {
-                t.input_places(&a.variables[0]).collect()
+                t.input_places(&a.variables[0])
+                    .filter(|p| !self.model.place(p).is_some_and(|pl| pl.correlation))
+                    .collect()
             } else {
                 vec![&a.place]
             };
@@ -777,7 +808,8 @@ impl<'m> Checker<'m> {
                 out.entry(id.clone()).or_default();
             }
         }
-        if t.guards.is_empty() && t.updates.is_empty() {
+        let has_select = t.arc_variables.iter().any(|r| r.select.is_some());
+        if !has_select && t.guards.is_empty() && t.updates.is_empty() {
             for (id, changed) in &out {
                 let ty = t
                     .arc_variables
@@ -803,6 +835,140 @@ impl<'m> Checker<'m> {
             time,
             names: self.names,
         };
+        for r in &t.arc_variables {
+            let Some(sel) = &r.select else {
+                continue;
+            };
+            let filter_target = if let Some(filter) = &sel.filter {
+                let target: Option<String> = match &filter.value.terms[..] {
+                    [Term {
+                        negative: false,
+                        operand: Operand::Param { name },
+                    }] => data.get(name).and_then(Value::as_str).map(str::to_owned),
+                    [Term {
+                        negative: false,
+                        operand: Operand::Id { arc_variable },
+                    }] => ctx.id(arc_variable),
+                    [Term {
+                        negative: false,
+                        operand: Operand::Attr { .. },
+                    }] => ctx.reference(&filter.value).map(str::to_owned),
+                    _ => None,
+                };
+                let Some(target) = target else {
+                    return Err(net(
+                        "missing_parameter",
+                        format!(
+                            "the value {} for selecting {} is not available",
+                            render_expr(&filter.value),
+                            r.name
+                        ),
+                    ));
+                };
+                Some((filter.attribute.as_str(), target, &filter.value))
+            } else {
+                None
+            };
+            let unary_inputs: Vec<&PlaceId> = t
+                .arcs
+                .iter()
+                .filter(|a| {
+                    a.direction == ArcDirection::Input
+                        && a.variables.len() == 1
+                        && a.variables[0] == r.name
+                        && !self.model.place(&a.place).is_some_and(|p| p.correlation)
+                })
+                .map(|a| &a.place)
+                .collect();
+            let corr_inputs: Vec<_> = t
+                .arcs
+                .iter()
+                .filter(|a| {
+                    a.direction == ArcDirection::Input
+                        && a.variables.len() > 1
+                        && self.model.place(&a.place).is_some_and(|p| p.correlation)
+                })
+                .filter_map(|a| {
+                    let pos = a.variables.iter().position(|v| v == &r.name)?;
+                    let keys: Vec<(usize, ObjectId)> = a
+                        .variables
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != pos)
+                        .filter_map(|(i, v)| Some((i, bindings[v].iter().next()?.clone())))
+                        .collect();
+                    Some((&a.place, pos, keys))
+                })
+                .collect();
+            let mut expected: BTreeSet<ObjectId> = if !unary_inputs.is_empty() {
+                unary_inputs
+                    .iter()
+                    .filter_map(|p| state.marking.get(*p))
+                    .flatten()
+                    .cloned()
+                    .collect()
+            } else if let Some((place, pos, keys)) = corr_inputs.first() {
+                state
+                    .marking
+                    .get(*place)
+                    .into_iter()
+                    .flat_map(Tokens::tokens)
+                    .filter(|tok| {
+                        keys.iter()
+                            .all(|(i, key)| tok.get(*i).is_some_and(|x| x == key))
+                    })
+                    .filter_map(|tok| tok.get(*pos).cloned())
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            for (place, pos, keys) in &corr_inputs {
+                let held = state.marking.get(*place);
+                expected.retain(|id| {
+                    let mut tok = vec![String::new(); keys.len() + 1];
+                    tok[*pos] = id.clone();
+                    for (i, key) in keys {
+                        tok[*i] = key.clone();
+                    }
+                    held.is_some_and(|h| h.has(&tok))
+                });
+            }
+            if let Some((attr, ref target, _)) = filter_target {
+                expected.retain(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .and_then(|rec| rec.attributes.get(attr))
+                        .and_then(Value::as_str)
+                        == Some(target.as_str())
+                });
+            }
+            let bound = &bindings[&r.name];
+            if let Some(extra) = bound.iter().find(|id| !expected.contains(*id)) {
+                let msg = match filter_target {
+                    Some((attr, _, val)) => format!(
+                        "{} bound to {} does not satisfy {}.{} == {}",
+                        shown(self.names, extra),
+                        r.name,
+                        r.name,
+                        attr,
+                        render_expr(val)
+                    ),
+                    None => format!(
+                        "{} bound to {} does not match all input places",
+                        shown(self.names, extra),
+                        r.name
+                    ),
+                };
+                return Err(net("guard_failed", msg));
+            }
+            if bound.len() != expected.len() {
+                return Err(net(
+                    "incomplete_binding",
+                    format!("{} must bind every matching token", r.name),
+                ));
+            }
+        }
         for g in &t.guards {
             let (ok, l, r) = if let Some(v) = g.right.id_of() {
                 let (held, id) = (ctx.reference(&g.left), ctx.id(v));
@@ -855,9 +1021,10 @@ impl<'m> Checker<'m> {
                 continue;
             }
             let arc_variable = t.arc_variable(&u.arc_variable).expect("validated model");
-            let Some(id) = bindings[&u.arc_variable].iter().next().cloned() else {
+            let ids = &bindings[&u.arc_variable];
+            if ids.is_empty() {
                 continue;
-            };
+            }
             let decl = self
                 .model
                 .object_type(&arc_variable.object_type)
@@ -875,39 +1042,43 @@ impl<'m> Checker<'m> {
                         format!("the id for {} is missing", u.attribute),
                     )
                 })?;
-                out.entry(id)
-                    .or_default()
-                    .insert(u.attribute.clone(), value);
+                for id in ids {
+                    out.entry(id.clone())
+                        .or_default()
+                        .insert(u.attribute.clone(), value.clone());
+                }
                 continue;
             }
             let rhs = ctx
                 .eval(&u.value)?
                 .rescale(decl.scale)
                 .ok_or_else(overflow)?;
-            let new = match u.op {
-                UpdateOp::Set => rhs,
-                UpdateOp::Add | UpdateOp::Sub => {
-                    let rec = state.objects.get(&id).expect("existing arc variable");
-                    let cur = stored_num(rec, decl, self.names)?;
-                    let v = if u.op == UpdateOp::Add {
-                        cur.value.checked_add(rhs.value)
-                    } else {
-                        cur.value.checked_sub(rhs.value)
-                    };
-                    Num {
-                        value: v.ok_or_else(overflow)?,
-                        scale: decl.scale,
+            for id in ids {
+                let new = match u.op {
+                    UpdateOp::Set => rhs,
+                    UpdateOp::Add | UpdateOp::Sub => {
+                        let rec = state.objects.get(id).expect("existing arc variable");
+                        let cur = stored_num(rec, decl, self.names)?;
+                        let v = if u.op == UpdateOp::Add {
+                            cur.value.checked_add(rhs.value)
+                        } else {
+                            cur.value.checked_sub(rhs.value)
+                        };
+                        Num {
+                            value: v.ok_or_else(overflow)?,
+                            scale: decl.scale,
+                        }
                     }
-                }
-            };
-            let stored = if decl.boolean {
-                json!(new.value != 0)
-            } else {
-                json!(new.render())
-            };
-            out.entry(id)
-                .or_default()
-                .insert(u.attribute.clone(), stored);
+                };
+                let stored = if decl.boolean {
+                    json!(new.value != 0)
+                } else {
+                    json!(new.render())
+                };
+                out.entry(id.clone())
+                    .or_default()
+                    .insert(u.attribute.clone(), stored);
+            }
         }
         for (id, changed) in &out {
             let (ty, mut attrs) = match state.objects.get(id) {
@@ -985,7 +1156,9 @@ impl<'m> Checker<'m> {
         let place = state
             .marking
             .iter()
-            .find(|(_, held)| held.contains(id))
+            .find(|(p, held)| {
+                !self.model.place(p).is_some_and(|pl| pl.correlation) && held.contains(id)
+            })
             .and_then(|(p, held)| Some((self.model.place(p)?, held)))
             .filter(|(p, held)| {
                 let mut tokens = held.tokens();
@@ -1141,6 +1314,9 @@ impl<'m> Checker<'m> {
         let comp = &self.model.completion;
         let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (place, objs) in &state.marking {
+            if self.model.place(place).is_some_and(|p| p.correlation) {
+                continue;
+            }
             for o in objs {
                 held.entry(o.as_str()).or_default().push(place.as_str());
             }

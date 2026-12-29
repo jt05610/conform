@@ -65,6 +65,9 @@ service Jobs {
       guard: "job.placed_at + job.lead > event.time"
       guard: "job.lead == duration('8m')"
       guard: "job.owner_id == helper.owner_id"
+      select: { var: "job" where: "job.owner_id == request.owner_id" }
+      select: { var: "job" where: "job.owner_id == worker.id" }
+      select: { var: "job" where: "job.owner_id == helper.owner_id" }
       set: { field: "job.cost" to: "request.budget + job.base" }
       set: { field: "job.owner_id" to: "request.owner_id" }
       set: { field: "job.placed_at" to: "event.time" }

@@ -19,6 +19,7 @@ pub fn lower(ir: &Ir) -> c::NormalizedModel {
                     .iter()
                     .map(|&ai| ir.actions[ai].name.clone())
                     .collect(),
+                correlation: false,
             });
         }
         for &s in &t.terminal {
@@ -39,6 +40,7 @@ pub fn lower(ir: &Ir) -> c::NormalizedModel {
             leave_by: timed.and_then(|(_, s)| s.leave_by.clone()),
             leave_by_of: timed.map_or(0, |(at, _)| at),
             on_leave_by: steps.map(|&ai| ir.actions[ai].name.clone()).collect(),
+            correlation: p.correlation,
         }
     }));
     let transitions = ir.actions.iter().map(|a| lower_action(ir, a)).collect();
@@ -106,6 +108,12 @@ fn lower_action(ir: &Ir, a: &ActionIr) -> c::TransitionDecl {
                 c::InputMode::All
             },
             preserve: r.preserves(),
+            select: r.select.as_ref().map(|s| c::SelectDecl {
+                filter: s.filter.as_ref().map(|f| c::SelectFilter {
+                    attribute: f.attribute.clone(),
+                    value: f.value.clone(),
+                }),
+            }),
         })
         .collect();
     // The arcs of a vector of ids follow, one for all its variables.

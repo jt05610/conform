@@ -59,26 +59,33 @@ fn candidates(ir: &Ir, a: &ActionIr) -> (String, Vec<usize>) {
     let mut conditions = vec![];
     let mut free = vec![];
     for (i, r) in a.arc_variables.iter().enumerate() {
-        if r.created {
+        if r.created || r.select.is_some() {
             continue;
         }
         let ty = &ir.types[r.ty];
         from.push(format!("object_latest v{i}"));
-        let states: Vec<String> = r
-            .inputs
-            .iter()
-            .map(|&s| literal(&ty.states[s].name))
-            .collect();
         conditions.push(format!("v{i}.type = {}", literal(&ty.name)));
-        conditions.push(format!("v{i}.state IN ({})", states.join(", ")));
+        if !r.inputs.is_empty() {
+            let states: Vec<String> = r
+                .inputs
+                .iter()
+                .map(|&s| literal(&ty.states[s].name))
+                .collect();
+            conditions.push(format!("v{i}.state IN ({})", states.join(", ")));
+        }
         for (j, other) in a.arc_variables.iter().enumerate().take(i) {
-            if !other.created && other.ty == r.ty {
+            if !other.created && other.select.is_none() && other.ty == r.ty {
                 conditions.push(format!("v{i}.id <> v{j}.id"));
             }
         }
         free.push(i);
     }
-    for arc in a.vectors.iter().filter(|v| v.input) {
+    for arc in a.vectors.iter().filter(|v| {
+        v.input
+            && v.variables
+                .iter()
+                .all(|&vi| a.arc_variables[vi].select.is_none())
+    }) {
         let p = &ir.places[arc.place];
         for (i, variable) in arc.variables.iter().zip(&p.variables).skip(1) {
             conditions.push(format!(

@@ -391,3 +391,87 @@ message DrainResponse {}
     assert!(call(&mut e, drain, Uuid::new_v4(), json!({})).is_err());
     assert!(e.replay().unwrap().ok());
 }
+
+#[test]
+fn spontaneous_select_fires_atomically_via_tick_and_replays() {
+    let model = r#"syntax = "proto3";
+package clean;
+import "conform/options.proto";
+message Order {
+  enum State { UNSPECIFIED = 0; OPEN = 1; CANCELLING = 2; CLOSED = 3 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+message Item {
+  enum State { UNSPECIFIED = 0; PICKED = 1; DROPPED = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+  string order_id = 2 [(conform.field).reference = "Order"];
+}
+service Clean {
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = { output: "Order.OPEN" };
+  }
+  rpc Pick(PickRequest) returns (PickResponse) {
+    option (conform.method).action = {
+      input: "Order.OPEN"
+      output: ["Order.OPEN", "Item.PICKED"]
+      set: { field: "item.order_id" to: "order.id" }
+    };
+  }
+  rpc Cancel(CancelRequest) returns (CancelResponse) {
+    option (conform.method).action = { input: "Order.OPEN" output: "Order.CANCELLING" };
+  }
+  rpc FinishCancel(FinishCancelRequest) returns (FinishCancelResponse) {
+    option (conform.method).action = {
+      input: ["Order.CANCELLING", "Item.PICKED(picked)"]
+      output: ["Order.CLOSED", "Item.DROPPED(picked)"]
+      select: { var: "picked" where: "picked.order_id == order.id" }
+      spontaneous: true
+    };
+  }
+}
+message OpenRequest { string order_id = 1; }
+message OpenResponse {}
+message PickRequest { string order_id = 1; string item_id = 2; }
+message PickResponse {}
+message CancelRequest { string order_id = 1; }
+message CancelResponse {}
+message FinishCancelRequest { string order_id = 1; }
+message FinishCancelResponse {}
+"#;
+    let Some((mut e, _db)) = fresh(model) else {
+        return;
+    };
+    e.migrate().unwrap();
+    for o in ["o1", "o2"] {
+        ok(&mut e, "clean.Clean/Open", json!({"order_id": o}));
+    }
+    for (o, i) in [("o1", "i1"), ("o1", "i2"), ("o2", "i3")] {
+        ok(
+            &mut e,
+            "clean.Clean/Pick",
+            json!({"order_id": o, "item_id": i}),
+        );
+    }
+    ok(&mut e, "clean.Clean/Cancel", json!({"order_id": "o1"}));
+    let ticked = e.tick(None).unwrap().expect("FinishCancel fires");
+    assert_eq!(ticked.action, "FinishCancel");
+    assert!(e.tick(None).unwrap().is_none());
+    assert_eq!(
+        e.get_related("Order", "o1").unwrap().unwrap().object.state,
+        "closed"
+    );
+    assert_eq!(
+        e.get_related("Item", "i1").unwrap().unwrap().object.state,
+        "dropped"
+    );
+    assert_eq!(
+        e.get_related("Item", "i2").unwrap().unwrap().object.state,
+        "dropped"
+    );
+    assert_eq!(
+        e.get_related("Item", "i3").unwrap().unwrap().object.state,
+        "picked"
+    );
+    let r = e.replay().unwrap();
+    assert!(r.ok(), "{:?} {:?}", r.violations, r.mismatches);
+}

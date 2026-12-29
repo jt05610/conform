@@ -136,9 +136,14 @@ pub fn to_dot(ir: &Ir) -> String {
             }
             let types = ir.places[p].types.iter().map(|&t| &*ir.types[t].name);
             let types = types.collect::<Vec<_>>().join(" and ");
+            let style = if ir.places[p].correlation {
+                ", style=dashed"
+            } else {
+                ""
+            };
             writeln!(
                 out,
-                "  {} [shape=circle, label={}];",
+                "  {} [shape=circle{style}, label={}];",
                 quoted(&shared(p)),
                 quoted(&format!("{}\n{types}", ir.places[p].name))
             )
@@ -205,6 +210,7 @@ pub fn to_dot(ir: &Ir) -> String {
                 let count = match (arc.min, arc.max) {
                     (1, 1) => String::new(),
                     _ if arc.whole_place => "All".into(),
+                    _ if arc.select.is_some() => "All (select)".into(),
                     (0, u32::MAX) => "0..*".into(),
                     (min, max) if min == max => min.to_string(),
                     (min, max) => format!("{min}..{max}"),
@@ -259,7 +265,21 @@ pub fn to_dot(ir: &Ir) -> String {
                     true => (shared(arc.place), node.clone()),
                     false => (node.clone(), shared(arc.place)),
                 };
-                writeln!(out, "  {} -> {};", quoted(&from), quoted(&to)).unwrap();
+                let is_select = arc
+                    .variables
+                    .iter()
+                    .any(|&ri| step.arc_variables[ri].select.is_some());
+                if is_select {
+                    writeln!(
+                        out,
+                        "  {} -> {} [label=\"All (select)\"];",
+                        quoted(&from),
+                        quoted(&to)
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(out, "  {} -> {};", quoted(&from), quoted(&to)).unwrap();
+                }
             }
         }
     }

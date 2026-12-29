@@ -328,6 +328,11 @@ impl Read {
             for (_, e) in a.emits.iter().flat_map(|e| &e.set) {
                 read.expr(ir, Some(ai), 0, e);
             }
+            for r in &a.arc_variables {
+                if let Some(f) = r.select.as_ref().and_then(|s| s.filter.as_ref()) {
+                    read.expr(ir, Some(ai), 0, &f.value);
+                }
+            }
         }
         for a in &ir.actions {
             for u in &a.updates {
@@ -583,17 +588,24 @@ impl<'a> World<'a> {
         let mut choices: Vec<Choice> = vec![];
         let mut used: BTreeMap<usize, usize> = BTreeMap::new();
         for (i, arc) in action.arc_variables.iter().enumerate() {
+            if arc.select.is_some() {
+                continue;
+            }
             let ty = &ir.types[arc.ty].name;
             let carried = taken.and_then(|(r, m)| {
                 let (_, field) = r.arcs.iter().find(|(arc, _)| *arc == i)?;
                 Some(m.fields.get(field))
             });
             let (min, max) = (arc.min as usize, arc.max as usize);
-            let from = arc.inputs.iter().map(|&s| ir.place_id(arc.ty, s));
-            let from = from.filter_map(|place| st.marking.get(&place));
             // A token with several objects has them of other types too.
             let of_type = |id: &&String| st.objects.get(*id).is_some_and(|o| o.object_type == *ty);
-            let held: BTreeSet<&String> = from.flatten().filter(of_type).collect();
+            let held: BTreeSet<&String> = if !arc.created && arc.inputs.is_empty() {
+                st.objects.keys().filter(of_type).collect()
+            } else {
+                let from = arc.inputs.iter().map(|&s| ir.place_id(arc.ty, s));
+                let from = from.filter_map(|place| st.marking.get(&place));
+                from.flatten().filter(of_type).collect()
+            };
             let one = |id: &String| [id.clone()].into_iter().collect::<ObjectSet>();
             let sets = if arc.whole_place {
                 vec![held.into_iter().cloned().collect()]
@@ -723,6 +735,8 @@ impl<'a> World<'a> {
             Choice::Value(_, values) => values.len() as u128,
         });
         let all = sizes.fold(1, u128::saturating_mul);
+        let has_select = action.arc_variables.iter().any(|a| a.select.is_some());
+        let state_snap = has_select.then(|| st.clone());
         let attempt = move |mut n: u128| {
             let (mut bindings, mut data) = (Bindings::new(), times.clone());
             let mut digit = |size: usize| {
@@ -743,6 +757,103 @@ impl<'a> World<'a> {
             for (p, arc) in &ids {
                 let id = bindings[&arc.name].iter().next()?;
                 data.insert(p.name.clone(), json!(object_name(id)));
+            }
+            if let Some(st) = state_snap.as_ref() {
+                for (ri, arc) in action.arc_variables.iter().enumerate() {
+                    let Some(sel) = &arc.select else {
+                        continue;
+                    };
+                    let ty = &ir.types[arc.ty].name;
+                    let corr_inputs: Vec<_> = action
+                        .vectors
+                        .iter()
+                        .filter(|v| v.input && ir.places[v.place].correlation)
+                        .filter_map(|v| {
+                            let pos = v.variables.iter().position(|&x| x == ri)?;
+                            let keys: Vec<(usize, String)> = v
+                                .variables
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, _)| *i != pos)
+                                .filter_map(|(i, &other)| {
+                                    let id = bindings
+                                        .get(&action.arc_variables[other].name)?
+                                        .iter()
+                                        .next()?
+                                        .clone();
+                                    Some((i, id))
+                                })
+                                .collect();
+                            Some((ir.places[v.place].name.as_str(), pos, keys))
+                        })
+                        .collect();
+                    let mut matched: BTreeSet<String> = if !arc.inputs.is_empty() {
+                        arc.inputs
+                            .iter()
+                            .filter_map(|&s| st.marking.get(&ir.place_id(arc.ty, s)))
+                            .flatten()
+                            .filter(|id| st.objects.get(*id).is_some_and(|o| o.object_type == *ty))
+                            .cloned()
+                            .collect()
+                    } else if let Some((place, pos, keys)) = corr_inputs.first() {
+                        st.marking
+                            .get(*place)
+                            .into_iter()
+                            .flat_map(conform_core::contracts::Tokens::tokens)
+                            .filter(|tok| {
+                                keys.iter()
+                                    .all(|(i, key)| tok.get(*i).is_some_and(|x| x == key))
+                            })
+                            .filter_map(|tok| tok.get(*pos).cloned())
+                            .collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    for (place, pos, keys) in &corr_inputs {
+                        let held = st.marking.get(*place);
+                        matched.retain(|id| {
+                            let mut tok = vec![String::new(); keys.len() + 1];
+                            tok[*pos] = id.clone();
+                            for (i, key) in keys {
+                                tok[*i] = key.clone();
+                            }
+                            held.is_some_and(|h| h.has(&tok))
+                        });
+                    }
+                    if let Some(filter) = &sel.filter {
+                        let target = match filter.value.terms.first().map(|t| &t.operand) {
+                            Some(Operand::Param { name }) => {
+                                data.get(name).and_then(Value::as_str).map(str::to_owned)
+                            }
+                            Some(Operand::Id { arc_variable }) => bindings
+                                .get(arc_variable)
+                                .and_then(|s| s.iter().next())
+                                .map(|id| object_name(id).to_owned()),
+                            Some(Operand::Attr {
+                                arc_variable,
+                                attribute,
+                            }) => bindings
+                                .get(arc_variable)
+                                .and_then(|s| s.iter().next())
+                                .and_then(|id| st.objects.get(id))
+                                .and_then(|rec| rec.attributes.get(attribute))
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                            _ => None,
+                        };
+                        match target {
+                            Some(target) => matched.retain(|id| {
+                                st.objects
+                                    .get(id)
+                                    .and_then(|rec| rec.attributes.get(&filter.attribute))
+                                    .and_then(Value::as_str)
+                                    == Some(target.as_str())
+                            }),
+                            None => matched.clear(),
+                        }
+                    }
+                    bindings.insert(arc.name.clone(), matched.into_iter().collect());
+                }
             }
             Some((bindings, data))
         };

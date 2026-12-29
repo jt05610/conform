@@ -29,15 +29,27 @@ pub(crate) fn take(
     mut links: Vec<RelationRow>,
     st: &mut ExecutionState,
 ) -> Result<(), EngineError> {
-    // The first object of a token has all its links. If the step does not name it, the step will be refused, and the
-    // whole token is needed to say why.
-    let firsts = links.iter().map(|r| r.0).filter(|id| !ids.contains(id));
-    let firsts: Vec<i64> = firsts.collect();
+    let is_corr = |place: &str| ir.places.iter().any(|p| p.name == place && p.correlation);
+    // The first object of an exclusive token has all its links. If the step does not name it, the step will be
+    // refused, and the whole token is needed to say why.
+    let firsts: Vec<i64> = links
+        .iter()
+        .filter(|r| !is_corr(&r.2))
+        .map(|r| r.0)
+        .filter(|id| !ids.contains(id))
+        .collect();
     if !firsts.is_empty() {
         links.extend(store::relations(c, &firsts)?);
     }
     let mut found: BTreeMap<(&str, i64), BTreeMap<&str, i64>> = BTreeMap::new();
     for (first, other, place, variable) in &links {
+        if is_corr(place) {
+            st.marking
+                .entry(place.to_string())
+                .or_default()
+                .insert(vec![first.to_string(), other.to_string()]);
+            continue;
+        }
         let token = found.entry((place, *first)).or_default();
         token.insert(variable, *other);
     }
