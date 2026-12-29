@@ -1171,3 +1171,318 @@ fn a_message_of_every_kind_an_emit_can_carry_is_sent_and_received() {
         json!({"amount": 50, "note": "ripe", "earlier": "s-1", "urgent": true, "pieces": 3, "extra": 0})
     );
 }
+
+#[test]
+fn select_channel_receiver_moves_matching_items_and_replays() {
+    let orders = r#"syntax = "proto3";
+package orders;
+import "conform/options.proto";
+message Order {
+  enum State { UNSPECIFIED = 0; OPEN = 1; CLOSED = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+message OrderCancelled { string order_id = 1 [(conform.field).reference = "Order"]; }
+service Orders {
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = { output: "Order.OPEN" };
+  }
+  rpc Cancel(CancelRequest) returns (CancelResponse) {
+    option (conform.method).action = {
+      input: "Order.OPEN"
+      output: "Order.CLOSED"
+      emit: "orders.OrderCancelled{order_id: request.order_id}"
+    };
+  }
+}
+message OpenRequest { string order_id = 1; }
+message OpenResponse {}
+message CancelRequest { string order_id = 1; }
+message CancelResponse {}
+"#;
+    let items = r#"syntax = "proto3";
+package items;
+import "conform/options.proto";
+import "orders.proto";
+message Item {
+  enum State { UNSPECIFIED = 0; PICKED = 1; PACKED = 2; DROPPED = 3 [(conform.state).terminal = true]; }
+  State state = 1;
+  string order_id = 2 [(conform.field).reference = "orders.Order"];
+  bool flagged = 3;
+}
+service Items {
+  rpc Pick(PickRequest) returns (PickResponse) {
+    option (conform.method).action = {
+      output: "Item.PICKED"
+      set: { field: "item.order_id" to: "request.order_id" }
+      set: { field: "item.flagged" to: "false" }
+    };
+  }
+  rpc Pack(PackRequest) returns (PackResponse) {
+    option (conform.method).action = { input: "Item.PICKED" output: "Item.PACKED" };
+  }
+  rpc FlagPicked(FlagPickedRequest) returns (FlagPickedResponse) {
+    option (conform.method).action = {
+      input: "Item.PICKED(picked)"
+      output: "Item.PICKED(picked)"
+      select: { var: "picked" where: "picked.order_id == request.order_id" }
+      set: { field: "picked.flagged" to: "true" }
+    };
+  }
+  rpc DropAll(DropAllRequest) returns (DropAllResponse) {
+    option (conform.method).action = {
+      input: ["Item.PICKED(picked)", "Item.PACKED(packed)"]
+      output: ["Item.DROPPED(picked)", "Item.DROPPED(packed)"]
+      select: { var: "picked" where: "picked.order_id == request.order_id" }
+      select: { var: "packed" where: "packed.order_id == request.order_id" }
+    };
+  }
+}
+message PickRequest { string item_id = 1; string order_id = 2 [(conform.field).reference = "orders.Order"]; }
+message PickResponse {}
+message PackRequest { string item_id = 1; }
+message PackResponse {}
+message FlagPickedRequest { string order_id = 1 [(conform.field).reference = "orders.Order"]; }
+message FlagPickedResponse {}
+message DropAllRequest { string order_id = 1 [(conform.field).reference = "orders.Order"]; }
+message DropAllResponse {}
+"#;
+    let shop = r#"syntax = "proto3";
+package shop;
+import "conform/options.proto";
+import "orders.proto";
+import "items.proto";
+option (conform.file).channel = {
+  from: "orders.OrderCancelled"
+  to: "items.Items.DropAll"
+};
+"#;
+    let files = proto::compile_srcs(
+        "select_rx_pg",
+        &[
+            ("orders.proto", orders),
+            ("items.proto", items),
+            ("shop.proto", shop),
+        ],
+    );
+    let Some((mut e, _c)) = open(files) else {
+        return;
+    };
+    for o in ["o1", "o2", "o3"] {
+        e.fire(&req("Open", NO, json!({"order_id": o}))).unwrap();
+    }
+    for (id, o) in [("i1", "o1"), ("i2", "o1"), ("i3", "o1"), ("i4", "o2")] {
+        e.fire(&req("Pick", NO, json!({"item_id": id, "order_id": o})))
+            .unwrap();
+    }
+    e.fire(&req("Pack", &[("item", "i3")], json!({"item_id": "i3"})))
+        .unwrap();
+
+    // Same-place select + bulk set on o1.
+    e.fire(&req("FlagPicked", NO, json!({"order_id": "o1"})))
+        .unwrap();
+    assert_eq!(
+        e.get_related("Item", "i1")
+            .unwrap()
+            .unwrap()
+            .object
+            .attributes["flagged"],
+        json!(true)
+    );
+    assert_eq!(
+        e.get_related("Item", "i2")
+            .unwrap()
+            .unwrap()
+            .object
+            .attributes["flagged"],
+        json!(true)
+    );
+    assert_eq!(
+        e.get_related("Item", "i4")
+            .unwrap()
+            .unwrap()
+            .object
+            .attributes["flagged"],
+        json!(false)
+    );
+
+    // Cancel o1 (has picked + packed items) and o3 (has 0 items).
+    e.fire(&req(
+        "Cancel",
+        &[("order", "o1")],
+        json!({"order_id": "o1"}),
+    ))
+    .unwrap();
+    e.fire(&req(
+        "Cancel",
+        &[("order", "o3")],
+        json!({"order_id": "o3"}),
+    ))
+    .unwrap();
+    assert_eq!(take_all(&mut e, None), 2);
+    for id in ["i1", "i2", "i3"] {
+        assert_eq!(
+            e.get_related("Item", id).unwrap().unwrap().object.state,
+            "dropped"
+        );
+    }
+    assert_eq!(
+        e.get_related("Item", "i4").unwrap().unwrap().object.state,
+        "picked"
+    );
+    let r = e.replay().unwrap();
+    assert!(r.ok(), "{:?} {:?}", r.violations, r.mismatches);
+}
+
+#[test]
+fn correlation_place_channel_receiver_moves_matching_pairs_and_replays() {
+    let orders = r#"syntax = "proto3";
+package orders;
+import "conform/options.proto";
+message Order {
+  enum State { UNSPECIFIED = 0; OPEN = 1; CLOSED = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+message RouteClosed { string order_id = 1 [(conform.field).reference = "Order"]; }
+service Orders {
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = { output: "Order.OPEN" };
+  }
+  rpc Close(CloseRequest) returns (CloseResponse) {
+    option (conform.method).action = {
+      input: "Order.OPEN"
+      output: "Order.CLOSED"
+      emit: "orders.RouteClosed{order_id: request.order_id}"
+    };
+  }
+}
+message OpenRequest { string order_id = 1; }
+message OpenResponse {}
+message CloseRequest { string order_id = 1; }
+message CloseResponse {}
+"#;
+    let couriers = r#"syntax = "proto3";
+package couriers;
+import "conform/options.proto";
+import "orders.proto";
+message Courier {
+  enum State { UNSPECIFIED = 0; ON_SHIFT = 1; OFF_SHIFT = 2; RETIRED = 3 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+message Assigned {
+  option (conform.message).place = { correlation: true };
+  string order_id = 1 [(conform.field).reference = "orders.Order"];
+  string courier_id = 2 [(conform.field).reference = "Courier"];
+}
+message Delivered {
+  option (conform.message).place = { correlation: true };
+  string order_id = 1 [(conform.field).reference = "orders.Order"];
+  string courier_id = 2 [(conform.field).reference = "Courier"];
+}
+service Couriers {
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (conform.method).action = { output: "Courier.ON_SHIFT" };
+  }
+  rpc OffShift(OffShiftRequest) returns (OffShiftResponse) {
+    option (conform.method).action = { input: "Courier.ON_SHIFT" output: "Courier.OFF_SHIFT" };
+  }
+  rpc Retire(RetireRequest) returns (RetireResponse) {
+    option (conform.method).action = { input: "Courier.ON_SHIFT | Courier.OFF_SHIFT" output: "Courier.RETIRED" };
+  }
+  rpc Assign(AssignRequest) returns (AssignResponse) {
+    option (conform.method).action = {
+      input: ["Courier.ON_SHIFT"]
+      output: ["Courier.ON_SHIFT", "Assigned"]
+    };
+  }
+  rpc DeliverOnShift(DeliverOnShiftRequest) returns (DeliverOnShiftResponse) {
+    option (conform.method).action = {
+      input: ["Assigned(order, c)", "Courier.ON_SHIFT(c)"]
+      output: ["Delivered(order, c)", "Courier.ON_SHIFT(c)"]
+      select: { var: "c" }
+    };
+  }
+}
+message AddRequest { string courier_id = 1; }
+message AddResponse {}
+message OffShiftRequest { string courier_id = 1; }
+message OffShiftResponse {}
+message RetireRequest { string courier_id = 1; }
+message RetireResponse {}
+message AssignRequest { string order_id = 1 [(conform.field).reference = "orders.Order"]; string courier_id = 2; }
+message AssignResponse {}
+message DeliverOnShiftRequest { string order_id = 1 [(conform.field).reference = "orders.Order"]; }
+message DeliverOnShiftResponse {}
+"#;
+    let dispatch = r#"syntax = "proto3";
+package dispatch;
+import "conform/options.proto";
+import "orders.proto";
+import "couriers.proto";
+option (conform.file).channel = {
+  from: "orders.RouteClosed"
+  to: "couriers.Couriers.DeliverOnShift"
+};
+"#;
+    let files = proto::compile_srcs(
+        "corr_rx_pg",
+        &[
+            ("orders.proto", orders),
+            ("couriers.proto", couriers),
+            ("dispatch.proto", dispatch),
+        ],
+    );
+    let Some((mut e, mut c)) = open(files) else {
+        return;
+    };
+    for o in ["o1", "o2"] {
+        e.fire(&req("Open", NO, json!({"order_id": o}))).unwrap();
+    }
+    for cid in ["c1", "c2", "c3"] {
+        e.fire(&req("Add", NO, json!({"courier_id": cid}))).unwrap();
+    }
+    for (o, cid) in [("o1", "c1"), ("o1", "c2"), ("o1", "c3")] {
+        e.fire(&req(
+            "Assign",
+            &[("order", o), ("courier", cid)],
+            json!({"order_id": o, "courier_id": cid}),
+        ))
+        .unwrap();
+    }
+    e.fire(&req(
+        "OffShift",
+        &[("courier", "c2")],
+        json!({"courier_id": "c2"}),
+    ))
+    .unwrap();
+    // Close o1 (c1 & c3 on-shift -> Delivered, c2 off-shift -> stays Assigned) and o2 (0 pairs).
+    e.fire(&req("Close", &[("order", "o1")], json!({"order_id": "o1"})))
+        .unwrap();
+    e.fire(&req("Close", &[("order", "o2")], json!({"order_id": "o2"})))
+        .unwrap();
+    assert_eq!(take_all(&mut e, None), 2);
+    let rels = |c: &mut postgres::Client, place: &str| -> Vec<(String, String)> {
+        c.query(
+            "SELECT source_id, target_id FROM relation_current WHERE qualifier = $1 ORDER BY source_id, target_id",
+            &[&place],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect()
+    };
+    assert_eq!(
+        rels(&mut c, "Delivered"),
+        vec![("o1".into(), "c1".into()), ("o1".into(), "c3".into())]
+    );
+    assert_eq!(rels(&mut c, "Assigned"), vec![("o1".into(), "c2".into())]);
+    assert_eq!(
+        e.get_related("Courier", "c1")
+            .unwrap()
+            .unwrap()
+            .object
+            .state,
+        "on_shift"
+    );
+    let r = e.replay().unwrap();
+    assert!(r.ok(), "{:?} {:?}", r.violations, r.mismatches);
+}

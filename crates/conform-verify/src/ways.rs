@@ -83,7 +83,12 @@ pub(crate) fn within_reach(ir: &Ir) -> BTreeSet<State> {
                 false => continue,
             };
             let there = |v: &ArcVariableIr, states: &BTreeSet<State>| {
-                v.created || v.inputs.iter().any(|&s| states.contains(&(v.ty, s)))
+                v.created
+                    || if v.inputs.is_empty() {
+                        (0..ir.types[v.ty].states.len()).any(|s| states.contains(&(v.ty, s)))
+                    } else {
+                        v.inputs.iter().any(|&s| states.contains(&(v.ty, s)))
+                    }
             };
             let arcs = a.arc_variables.iter();
             if arcs.clone().all(|v| v.min == 0 || there(v, &states)) {
@@ -100,9 +105,18 @@ pub(crate) fn within_reach(ir: &Ir) -> BTreeSet<State> {
 
 pub(crate) fn lacked(ir: &Ir, seen: &Seen, a: &ActionIr) -> Option<String> {
     let needs = (a.arc_variables.iter()).filter(|v| v.min > 0 && !v.created);
-    let reached = |v: &ArcVariableIr| v.inputs.iter().any(|&s| seen.reached.contains(&(v.ty, s)));
+    let reached = |v: &ArcVariableIr| {
+        if v.inputs.is_empty() {
+            (0..ir.types[v.ty].states.len()).any(|s| seen.reached.contains(&(v.ty, s)))
+        } else {
+            v.inputs.iter().any(|&s| seen.reached.contains(&(v.ty, s)))
+        }
+    };
     let v = needs.into_iter().find(|v| !reached(v))?;
     let ty = &ir.types[v.ty];
+    if v.inputs.is_empty() {
+        return Some(format!("no {} is ever created", ty.name));
+    }
     let from: Vec<&str> = (v.inputs.iter())
         .map(|&s| ty.states[s].name.as_str())
         .collect();

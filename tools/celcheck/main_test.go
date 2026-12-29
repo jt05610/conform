@@ -57,6 +57,9 @@ func TestAccepted(t *testing.T) {
 		{"jobs.Jobs.Assign", "conform.action.guard", 4},
 		{"jobs.Jobs.Assign", "conform.action.guard", 5},
 		{"jobs.Jobs.Assign", "conform.action.guard", 6},
+		{"jobs.Jobs.Assign", "conform.action.select", 0},
+		{"jobs.Jobs.Assign", "conform.action.select", 1},
+		{"jobs.Jobs.Assign", "conform.action.select", 2},
 		{"jobs.Jobs.Assign", "conform.action.set", 0},
 		{"jobs.Jobs.Assign", "conform.action.set", 1},
 		{"jobs.Jobs.Assign", "conform.action.set", 2},
@@ -110,6 +113,7 @@ func TestRejected(t *testing.T) {
 	}
 	job := func(opt string, i int) Site { return Site{"bad.Job", opt, i} }
 	guard := func(i int) Site { return Site{"bad.Bad.Bad", "conform.action.guard", i} }
+	sel := func(i int) Site { return Site{"bad.Bad.Bad", "conform.action.select", i} }
 	set := func(i int) Site { return Site{"bad.Bad.Bad", "conform.action.set", i} }
 	wants := []want{
 		{job("conform.message.invariant", 0), 1, 12, "`==` and `!=` compare integers, bools, or a `state` with an enum value"},
@@ -134,6 +138,8 @@ func TestRejected(t *testing.T) {
 		{guard(10), 1, 26, "`state` is compared with a state of bad.Job.State"},
 		{guard(11), 1, 5, "`==` and `!=` compare integers"},
 		{guard(12), 1, 14, "references in a guard must name the same kind of object"},
+		{sel(0), 1, 14, "`where` in `select` must be a single reference equality `==`"},
+		{sel(1), 1, 14, "references in `select` must name the same kind of object"},
 		{set(0), 1, 10, "expression has type bool, want int"},
 		{set(1), 1, 4, "expression has type int, want google.protobuf.Timestamp"},
 		{set(2), 1, 9, "duration \"1d\" is not a whole number of milliseconds"},

@@ -10,7 +10,7 @@
 use crate::emitter::{single, ActionShape, LeanNames, SourceWriter};
 use crate::{diag, LeanDiagnostic, LeanStepLemma, LeanTheoremKind, LeanTheoremSpec};
 use conform_proto::ir::{ActionIr, Ir, OpKind};
-use conform_verify::structural::{decreasing_weights, NotDecided};
+use conform_verify::structural::{decreasing_weights_with, NotDecided};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,10 +44,16 @@ fn changes(ir: &Ir, a: &ActionIr) -> Vec<Change> {
         Holder::End(ir.relations[ri].name.clone(), source, linked)
     };
     for r in &a.arc_variables {
+        if r.select.is_some() {
+            continue;
+        }
         let to = r.output.map(|s| (state(r.ty, s), 1));
         if r.created {
             certain.extend(to);
             for ri in 0..ir.relations.len() {
+                if ir.relations[ri].correlation {
+                    continue;
+                }
                 for source in [true, false] {
                     let rel = &ir.relations[ri];
                     let ty = if source { rel.source } else { rel.target };
@@ -68,6 +74,9 @@ fn changes(ir: &Ir, a: &ActionIr) -> Vec<Change> {
     }
     let mut ends: BTreeMap<(usize, usize, bool), Vec<OpKind>> = BTreeMap::new();
     for op in &a.ops {
+        if ir.relations[op.relation].correlation {
+            continue;
+        }
         for (arc, source) in [(op.from_arc_variable, true), (op.to_arc_variable, false)] {
             ends.entry((arc, op.relation, source))
                 .or_default()
@@ -124,14 +133,32 @@ fn search(ir: &Ir) -> Result<Option<Energies>, LeanDiagnostic> {
         .filter(|&ai| ir.actions[ai].spontaneous || got(ai).is_some())
         .collect();
     let mut rows: Vec<(usize, Change)> = vec![];
+    let mut noninc: Vec<Change> = vec![];
     for &ai in &automatic {
         let a = &ir.actions[ai];
-        if a.arc_variables.iter().any(|r| !single(r)) {
+        if a.arc_variables
+            .iter()
+            .any(|r| !single(r) && r.select.is_none())
+        {
             return Err(diag(
                 "unsupported_settling",
                 format!("/ir/actions/{ai}"),
-                format!("`{}` binds a set of objects; a model with spontaneous actions needs one object per arc in every action a channel delivers to", a.name),
+                format!("`{}` binds a set of objects; a model with spontaneous actions needs scalar or `select` arcs in every automatic transition", a.name),
             ));
+        }
+        for r in a.arc_variables.iter().filter(|r| r.select.is_some()) {
+            if let Some(out) = r.output {
+                let t = &ir.types[r.ty];
+                for &in_s in r.inputs.iter().filter(|&&s| s != out) {
+                    noninc.push(vec![
+                        (Holder::State(t.name.clone(), t.states[out].name.clone()), 1),
+                        (
+                            Holder::State(t.name.clone(), t.states[in_s].name.clone()),
+                            -1,
+                        ),
+                    ]);
+                }
+            }
         }
         for mut c in changes(ir, a) {
             c.extend(sent(a).into_iter().map(|m| (m, 1)));
@@ -139,19 +166,23 @@ fn search(ir: &Ir) -> Result<Option<Energies>, LeanDiagnostic> {
             rows.push((ai, c));
         }
     }
-    let holders: BTreeSet<Holder> = (rows.iter().flat_map(|(_, c)| c))
+    let holders: BTreeSet<Holder> = rows
+        .iter()
+        .flat_map(|(_, c)| c)
+        .chain(noninc.iter().flatten())
         .map(|(h, _)| h.clone())
         .collect();
     let mut holders: Vec<Holder> = holders.into_iter().collect();
     let solve = |rows: &[(usize, Change)], holders: &[Holder]| {
-        let dense: Vec<Vec<i128>> = (rows.iter())
-            .map(|(_, c)| {
-                (holders.iter())
-                    .map(|h| c.iter().filter(|(x, _)| x == h).map(|(_, n)| n).sum())
-                    .collect()
-            })
-            .collect();
-        decreasing_weights(&dense)
+        let dense_row = |c: &Change| -> Vec<i128> {
+            holders
+                .iter()
+                .map(|h| c.iter().filter(|(x, _)| x == h).map(|(_, n)| n).sum())
+                .collect()
+        };
+        let dense: Vec<Vec<i128>> = rows.iter().map(|(_, c)| dense_row(c)).collect();
+        let dense_noninc: Vec<Vec<i128>> = noninc.iter().map(dense_row).collect();
+        decreasing_weights_with(&dense, &dense_noninc)
             .map_err(|NotDecided(why)| diag("settling_not_decided", "/ir/actions", why))
     };
     let Some(mut weights) = solve(&rows, &holders)? else {
@@ -234,6 +265,14 @@ theorem extend {α : Type} [DecidableEq α] (f : α → Nat) (n : α) (L : List 
   · exact ⟨L, hL, hn, fun _ h => h, rfl⟩
   · exact ⟨n :: L, List.nodup_cons.mpr ⟨hn, hL⟩, by simp, fun x hx => by simp [hx], by simp [h]⟩
 
+theorem sum_le {α : Type} (f g : α → Nat) : ∀ L : List α, (∀ x ∈ L, g x ≤ f x) → (L.map g).sum ≤ (L.map f).sum
+  | [], _ => Nat.le_refl 0
+  | a :: L, h => by
+      have ha := h a (by simp)
+      have ih := sum_le f g L (fun x hx => h x (by simp [hx]))
+      simp only [List.map_cons, List.sum_cons]
+      omega
+
 open Classical in
 noncomputable def slot (p : Prop) (a b : Nat) : Nat := if p then a else b
 ";
@@ -277,6 +316,9 @@ pub(crate) fn emit_lowers(
         let sf = field(t);
         w.line(&format!("  (match st.{sf} x with | none => 0{arms})"));
         for (ri, rel) in ir.relations.iter().enumerate() {
+            if rel.correlation {
+                continue;
+            }
             for source in [true, false] {
                 let owner = if source { rel.source } else { rel.target };
                 let of = |linked| e.get(&Holder::End(rel.name.clone(), source, linked));
@@ -343,15 +385,16 @@ pub(crate) fn emit_lowers(
         let mut touched = vec![String::new(); types.len()];
         for &t in &types {
             let (s, sf, id) = (short(t), field(t), &names.ty_id[t]);
-            let arcs: Vec<(&str, bool)> = (a.arc_variables.iter().zip(&shape.arc_binders))
+            let arcs: Vec<(&str, bool, bool)> = (a.arc_variables.iter().zip(&shape.arc_binders))
                 .filter(|(r, _)| r.ty == t)
-                .map(|(r, b)| (b.as_str(), r.created))
+                .map(|(r, b)| (b.as_str(), r.created, r.select.is_some()))
                 .collect();
+            let has_sel = arcs.iter().any(|(_, _, sel)| *sel);
             let mut l = format!("L_{s}");
             let mut nodup = format!("c_{s}.1");
             let mut lifts: Vec<String> = vec![];
             let mut member: BTreeMap<&str, (String, usize)> = BTreeMap::new();
-            for &(b, _) in arcs.iter().filter(|(_, created)| *created) {
+            for &(b, _, _) in arcs.iter().filter(|(_, created, _)| *created) {
                 w.line(&format!("  obtain ⟨M_{b}, nd_{b}, mem_{b}, sup_{b}, sum_{b}⟩ := extend (energy_{s} st) {b} {l} ({nodup}) (by simp [energy_{s}, slot, h_fresh_{b}])"));
                 l = format!("M_{b}");
                 nodup = format!("nd_{b}");
@@ -365,18 +408,13 @@ pub(crate) fn emit_lowers(
             w.line(&format!(
                 "  have sub_{s} : ∀ x, st.{sf} x ≠ none → x ∈ {l} := fun x hx => {live}"
             ));
-            let bs: Vec<&str> = arcs.iter().map(|(b, _)| *b).collect();
+            let bs: Vec<&str> = arcs
+                .iter()
+                .filter(|(_, _, sel)| !*sel)
+                .map(|(b, _, _)| *b)
+                .collect();
             let tl = format!("([{}] : List {id})", bs.join(", "));
             let unfold = "simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hx";
-            w.line(&format!("  have fr_{s} : ∀ x, x ∉ {tl} → st'.{sf} x = st.{sf} x ∧ energy_{s} st' x = energy_{s} st x := by"));
-            w.line(&format!(
-                "    intro x hx; subst h_next; {} simp [energy_{s}, hx]",
-                if bs.is_empty() {
-                    String::new()
-                } else {
-                    format!("{unfold};")
-                }
-            ));
             w.line(&format!("  have in_{s} : ∀ x ∈ {tl}, x ∈ {l} := by"));
             if bs.is_empty() {
                 w.line("    simp");
@@ -398,13 +436,36 @@ pub(crate) fn emit_lowers(
                 }
             }
             w.line(&format!("  have nt_{s} : {tl}.Nodup := by simp; try grind"));
-            w.line(&format!("  have s_{s} := sum_frame (energy_{s} st) (energy_{s} st') {l} {tl} ({nodup}) nt_{s} in_{s} (fun x hx => (fr_{s} x hx).2)"));
-            w.line(&format!(
-                "  have cov_{s} : Covers st'.{sf} {l} := ⟨{nodup}, fun x hx => by"
-            ));
-            w.line(&format!("    by_cases e : x ∈ {tl}"));
-            w.line(&format!("    · exact in_{s} x e"));
-            w.line(&format!("    · exact sub_{s} x ((fr_{s} x e).1 ▸ hx)⟩"));
+            if !has_sel {
+                w.line(&format!("  have fr_{s} : ∀ x, x ∉ {tl} → st'.{sf} x = st.{sf} x ∧ energy_{s} st' x = energy_{s} st x := by"));
+                w.line(&format!(
+                    "    intro x hx; subst h_next; {} simp [energy_{s}, hx]",
+                    if bs.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{unfold};")
+                    }
+                ));
+                w.line(&format!("  have s_{s} := sum_frame (energy_{s} st) (energy_{s} st') {l} {tl} ({nodup}) nt_{s} in_{s} (fun x hx => (fr_{s} x hx).2)"));
+                w.line(&format!(
+                    "  have cov_{s} : Covers st'.{sf} {l} := ⟨{nodup}, fun x hx => by"
+                ));
+                w.line(&format!("    by_cases e : x ∈ {tl}"));
+                w.line(&format!("    · exact in_{s} x e"));
+                w.line(&format!("    · exact sub_{s} x ((fr_{s} x e).1 ▸ hx)⟩"));
+            } else {
+                w.line(&format!("  let mid_{s} : {id} → Nat := fun x => if x ∈ {tl} then energy_{s} st' x else energy_{s} st x"));
+                w.line(&format!("  have s_{s} := sum_frame (energy_{s} st) mid_{s} {l} {tl} ({nodup}) nt_{s} in_{s} (fun x hx => by grind)"));
+                w.line(&format!("  have sm_{s} : {tl}.map mid_{s} = {tl}.map (energy_{s} st') := List.map_congr_left (fun x hx => by grind)"));
+                w.line(&format!("  rw [sm_{s}] at s_{s}"));
+                w.line(&format!("  have le_{s} := sum_le mid_{s} (energy_{s} st') {l} (fun x _ => by subst h_next; simp only [mid_{s}, energy_{s}, slot, List.mem_cons, List.not_mem_nil, or_false]; grind)"));
+                w.line(&format!(
+                    "  have cov_{s} : Covers st'.{sf} {l} := ⟨{nodup}, fun x hx => by"
+                ));
+                w.line(&format!("    by_cases e : x ∈ {tl}"));
+                w.line(&format!("    · exact in_{s} x e"));
+                w.line(&format!("    · exact sub_{s} x (by subst h_next; grind)⟩"));
+            }
             list[t] = l;
             touched[t] = tl;
         }

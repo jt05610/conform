@@ -1,5 +1,5 @@
 {
-  "checksum": "891bb6171461d076f2823acda05273d9c1f697417359adae6fe366cd991b05af",
+  "checksum": "604453bc22f286b22993f3ecd05487ac8a2e282c542998779546493ed37ed981",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -1274,7 +1274,7 @@
       ],
       "version": "1.0.4"
     },
-    "conform-cli 0.6.2": {
+    "conform-cli 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1345,9 +1345,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-core 0.6.2": {
+    "conform-core 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1384,9 +1384,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-engine 0.6.2": {
+    "conform-engine 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1427,9 +1427,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-lean 0.6.2": {
+    "conform-lean 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1458,9 +1458,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-proto 0.6.2": {
+    "conform-proto 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1501,9 +1501,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-qc 0.6.2": {
+    "conform-qc 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1536,9 +1536,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-server 0.6.2": {
+    "conform-server 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1587,9 +1587,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-test-client 0.6.2": {
+    "conform-test-client 0.6.3": {
       "build_script_attrs": {
         "deps": [
           {
@@ -1643,9 +1643,9 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
-    "conform-verify 0.6.2": {
+    "conform-verify 0.6.3": {
       "common_attrs": {
         "deps": [
           {
@@ -1674,7 +1674,7 @@
           }
         }
       ],
-      "version": "0.6.2"
+      "version": "0.6.3"
     },
     "const-oid 0.10.3": {
       "common_attrs": {
@@ -9880,14 +9880,14 @@
   ],
   "direct_dev_deps": [],
   "workspace_members": {
-    "conform-cli 0.6.2": "crates/conform-cli",
-    "conform-core 0.6.2": "crates/conform-core",
-    "conform-engine 0.6.2": "crates/conform-engine",
-    "conform-lean 0.6.2": "crates/conform-lean",
-    "conform-proto 0.6.2": "crates/conform-proto",
-    "conform-qc 0.6.2": "crates/conform-qc",
-    "conform-server 0.6.2": "crates/conform-server",
-    "conform-test-client 0.6.2": "crates/conform-test-client",
-    "conform-verify 0.6.2": "crates/conform-verify"
+    "conform-cli 0.6.3": "crates/conform-cli",
+    "conform-core 0.6.3": "crates/conform-core",
+    "conform-engine 0.6.3": "crates/conform-engine",
+    "conform-lean 0.6.3": "crates/conform-lean",
+    "conform-proto 0.6.3": "crates/conform-proto",
+    "conform-qc 0.6.3": "crates/conform-qc",
+    "conform-server 0.6.3": "crates/conform-server",
+    "conform-test-client 0.6.3": "crates/conform-test-client",
+    "conform-verify 0.6.3": "crates/conform-verify"
   }
 }

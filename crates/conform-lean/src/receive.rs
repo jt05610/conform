@@ -457,8 +457,23 @@ impl<'a> Search<'a> {
         helper: Option<&Helper>,
     ) -> Vec<Firing> {
         let a = &self.ir.actions[ai];
-        if !a.arc_variables.iter().all(single)
-            || (a.requires.iter()).any(|q| a.arc_variables[q.member_arc_variable].bind.is_none())
+        if !a
+            .arc_variables
+            .iter()
+            .all(|r| single(r) || r.select.is_some())
+            || (a.requires.iter()).any(|q| {
+                a.arc_variables[q.member_arc_variable].bind.is_none()
+                    && a.arc_variables[q.owner_arc_variable].select.is_none()
+                    && a.arc_variables[q.member_arc_variable].select.is_none()
+            })
+        {
+            return Vec::new();
+        }
+        // In an intermediate step before `Take`, skip actions whose `select` arc could move a tracked object.
+        if taken.is_none()
+            && a.arc_variables
+                .iter()
+                .any(|r| r.select.is_some() && tracked.iter().any(|t| t.ty == r.ty))
         {
             return Vec::new();
         }
@@ -469,12 +484,15 @@ impl<'a> Search<'a> {
         };
         let mut out = vec![Firing {
             action: ai,
-            arcs: Vec::new(),
+            arcs: vec![String::new(); a.arc_variables.len()],
             params,
             before: Vec::new(),
             next: node.clone(),
         }];
         for (i, r) in a.arc_variables.iter().enumerate() {
+            if r.select.is_some() {
+                continue;
+            }
             let sent = rx.and_then(|(m, rec)| {
                 let (_, f) = rec.arcs.iter().find(|(x, _)| *x == i)?;
                 Some((m, f))
@@ -483,16 +501,18 @@ impl<'a> Search<'a> {
             for f in out {
                 let fits = |s: Option<usize>| match s {
                     None => r.created,
-                    Some(s) => !r.created && r.inputs.contains(&s),
+                    Some(s) => !r.created && (r.inputs.is_empty() || r.inputs.contains(&s)),
                 };
                 let with = |arc: String, before: Vec<String>, at: Option<usize>| {
                     let mut next = f.next.clone();
                     if let (Some(t), Some(o)) = (at, r.output) {
                         next[t] = Some(o);
                     }
+                    let mut arcs = f.arcs.clone();
+                    arcs[i] = arc;
                     Firing {
                         action: ai,
-                        arcs: f.arcs.iter().cloned().chain([arc]).collect(),
+                        arcs,
                         params: f.params.clone(),
                         before: f.before.iter().cloned().chain(before).collect(),
                         next,
@@ -523,7 +543,7 @@ impl<'a> Search<'a> {
                         continue;
                     };
                     let owner = req.owner_arc_variable;
-                    if owner >= f.arcs.len() {
+                    if f.arcs[owner].is_empty() {
                         continue;
                     }
                     let oty = a.arc_variables[owner].ty;
@@ -580,7 +600,7 @@ impl<'a> Search<'a> {
                 for (t, tr) in tracked.iter().enumerate() {
                     let arc = tr.term();
                     let twice = (f.arcs.iter().zip(&a.arc_variables))
-                        .any(|(x, v)| v.ty == r.ty && *x == arc);
+                        .any(|(x, v)| !x.is_empty() && v.ty == r.ty && *x == arc);
                     if tr.ty == r.ty && fits(node[t]) && taken.is_none() && !twice {
                         grown.push(with(arc, Vec::new(), Some(t)));
                     }
@@ -590,7 +610,7 @@ impl<'a> Search<'a> {
                         .arcs
                         .iter()
                         .zip(&a.arc_variables)
-                        .filter(|(_, x)| x.ty == r.ty)
+                        .filter(|(x, v)| !x.is_empty() && v.ty == r.ty)
                         .map(|(x, _)| format!("{x} :: "))
                         .collect();
                     // Not the id of a tracked object either, so that its node stays what it is.
@@ -611,6 +631,77 @@ impl<'a> Search<'a> {
                     ];
                     grown.push(with(format!("n{i}"), before, None));
                 }
+            }
+            out = grown;
+        }
+        for (i, r) in a.arc_variables.iter().enumerate() {
+            let Some(sel) = &r.select else {
+                continue;
+            };
+            let sf = self.names.state_field(r.ty);
+            let disj: Vec<String> = r
+                .inputs
+                .iter()
+                .map(|&si| format!("st.{sf} x = some .{}", self.names.states[r.ty][si]))
+                .collect();
+            let mut grown = Vec::new();
+            for mut f in out {
+                let mut clauses = Vec::new();
+                if !disj.is_empty() {
+                    clauses.push(format!("({})", disj.join(" ∨ ")));
+                }
+                let mut ok = true;
+                for req in &a.requires {
+                    let rf = self.names.rel_field(req.relation);
+                    if req.owner_arc_variable == i {
+                        let tb = &f.arcs[req.member_arc_variable];
+                        if tb.is_empty() {
+                            ok = false;
+                            break;
+                        }
+                        clauses.push(format!("st.{rf} x ({tb}) none"));
+                    } else if req.member_arc_variable == i {
+                        let fb = &f.arcs[req.owner_arc_variable];
+                        if fb.is_empty() {
+                            ok = false;
+                            break;
+                        }
+                        clauses.push(format!("st.{rf} ({fb}) x none"));
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                if let Some(filter) = &sel.filter {
+                    let Ok(af) = self.names.attr_field(r.ty, &filter.attribute) else {
+                        continue;
+                    };
+                    let Ok(rhs) = translate_action_expr(
+                        self.ir,
+                        self.names,
+                        ai,
+                        &filter.value,
+                        "st",
+                        &f.arcs,
+                        &f.params,
+                        None,
+                    ) else {
+                        continue;
+                    };
+                    clauses.push(format!("st.{af} x = ({})", rhs.text));
+                }
+                let pred = if clauses.is_empty() {
+                    "False".to_owned()
+                } else {
+                    clauses.join(" ∧ ")
+                };
+                f.before
+                    .push(format!("obtain ⟨L{i}, hL{i}⟩ := thm_finite_{} st hr", r.ty));
+                f.before.push(format!(
+                    "obtain ⟨b{i}, hnd{i}, hmem{i}⟩ := filter_finite (fun x => {pred}) L{i}"
+                ));
+                f.arcs[i] = format!("b{i}");
+                grown.push(f);
             }
             out = grown;
         }
@@ -725,9 +816,25 @@ impl<'a> Search<'a> {
             w.line("  exact ⟨⟨n⟩, fun hx => Nat.lt_irrefl n (hn _ hx)⟩");
             w.blank();
         }
+        w.line("theorem filter_finite {α : Type} [DecidableEq α] (P : α → Prop) :");
+        w.line("    ∀ L : List α, ∃ B : List α, B.Nodup ∧ ∀ x, x ∈ B ↔ x ∈ L ∧ P x");
+        w.line("  | [] => ⟨[], List.nodup_nil, by simp⟩");
+        w.line("  | a :: L => by");
+        w.line("      obtain ⟨B, hnd, hmem⟩ := filter_finite P L");
+        w.line("      by_cases hp : P a");
+        w.line("      · by_cases ha : a ∈ B");
+        w.line("        · exact ⟨B, hnd, fun x => by grind⟩");
+        w.line("        · exact ⟨a :: B, List.nodup_cons.mpr ⟨ha, hnd⟩, fun x => by grind⟩");
+        w.line("      · exact ⟨B, hnd, fun x => by grind⟩");
+        w.blank();
         let mut made: BTreeSet<usize> = BTreeSet::new();
         for a in &ir.actions {
-            made.extend(a.arc_variables.iter().filter(|r| r.created).map(|r| r.ty));
+            made.extend(
+                a.arc_variables
+                    .iter()
+                    .filter(|r| r.created || r.select.is_some())
+                    .map(|r| r.ty),
+            );
         }
         for ti in made {
             let sf = self.names.state_field(ti);
@@ -1215,10 +1322,19 @@ fn emit_channel(
         .collect();
     let unsupported = |r: &&ReceiverIr| {
         let a = &ir.actions[r.to];
-        !a.arc_variables.iter().all(single)
-            || (a.requires.iter()).any(|q| a.arc_variables[q.member_arc_variable].bind.is_none())
+        !a.arc_variables
+            .iter()
+            .all(|x| single(x) || x.select.is_some())
+            || (a.requires.iter()).any(|q| {
+                a.arc_variables[q.member_arc_variable].bind.is_none()
+                    && a.arc_variables[q.owner_arc_variable].select.is_none()
+                    && a.arc_variables[q.member_arc_variable].select.is_none()
+            })
             || (a.arc_variables.iter().enumerate()).any(|(i, x)| {
-                !x.created && x.bind.is_none() && !r.arcs.iter().any(|(j, _)| *j == i)
+                !x.created
+                    && x.select.is_none()
+                    && x.bind.is_none()
+                    && !r.arcs.iter().any(|(j, _)| *j == i)
             })
     };
 

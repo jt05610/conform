@@ -30,6 +30,8 @@ pub struct PlaceIr {
     /// The place type: the object types of the ids, in their order.
     pub types: Vec<usize>,
     pub variables: Vec<String>,
+    /// Correlation place: tokens are pairs of ids that do not replace their objects' own states.
+    pub correlation: bool,
     pub span: Span,
 }
 
@@ -324,18 +326,33 @@ impl TypeIr {
     }
 }
 
-/// Pairs of objects in a shared place. An object is in one at most, which is to be proved.
+/// Pairs of objects in a shared place. An object is in one at most unless `correlation` is true.
 #[derive(Clone, Debug)]
 pub struct RelationIr {
     pub name: String,
     pub source: usize,
     pub target: usize,
+    pub correlation: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectFilterIr {
+    pub attribute: String,
+    pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectIr {
+    pub filter: Option<SelectFilterIr>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct ArcVariableIr {
     pub whole_place: bool,
+    pub select: Option<SelectIr>,
     pub name: String,
     pub field: String,
     pub ty: usize,
@@ -518,6 +535,13 @@ impl Ir {
         }
         let inside = |p: &PlaceIr| mods.iter().any(|&m| self.modules[m].package == p.package);
         let keep_place: Vec<bool> = self.places.iter().map(inside).collect();
+        for (p, &keep) in self.places.iter().zip(&keep_place) {
+            if keep {
+                for &t in &p.types {
+                    keep_ty[t] = true;
+                }
+            }
+        }
         let keep_act: Vec<bool> = (0..self.actions.len())
             .map(|a| {
                 exposed.contains(&a)

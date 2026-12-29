@@ -99,6 +99,12 @@ If the enum stands outside of the message, its values start with its name: `JOB_
 other transition can take one of them, and no other job can have the machine. That a machine does one job at a time follows from this, and `prove`
 lists it without a rule. In a Petri net with identifiers, what is in such a place is a token that holds a vector of ids.
 
+With `option (conform.message).place = { correlation: true };`, a binary place is a **correlation place**: its tokens are pairs of ids
+(such as `Assigned(order_id, courier_id)` and `Delivered(order_id, courier_id)`) that do not replace their objects' own states. An object
+stays in its own lifecycle state and may appear in several correlation tokens at once. This follows the correlation set pattern of
+[Gianola, Montali and Winkler, *Object-centric Processes with Structured Data and Exact Synchronization*](https://arxiv.org/abs/2505.15409)
+(DOPIDs, Example 4). Correlation places cannot carry `leave_by`, `on_leave_by` or `invariant`.
+
 **Transitions.** A transition is enabled when its input tokens are present and its guards hold. A firing is one occurrence of the transition. `input` lists the places that a transition takes objects from, and `output` those that it puts them into. `Job.QUEUED` is a state,
 `Running` a shared place. A transition happens as a whole or not at all.
 
@@ -138,6 +144,34 @@ for the general transfer operation. Conform spells this restriction `all`.
 The name in `all` is the arc variable, so `Job.QUEUED(j)` uses `all: "j"`. The set covers the whole place across
 all callers. Both forms apply to existing objects in unary places on caller-driven transitions. A guard that
 reads an individual object needs a scalar binding.
+
+**Exact synchronization (`select`).** To bind every matching token of an input place — determined by the marking rather than chosen by a
+caller, and possibly empty — omit its request field and write `select`:
+
+```proto
+rpc DropAll(DropAllRequest) returns (DropAllResponse) {
+  option (conform.method).action = {
+    input: ["Item.PICKED(picked)", "Item.PACKED(packed)"]
+    output: ["Item.DROPPED(picked)", "Item.DROPPED(packed)"]
+    select: { var: "picked" where: "picked.order_id == request.order_id" }
+    select: { var: "packed" where: "packed.order_id == request.order_id" }
+  };
+}
+```
+
+- **Reference join (`where`).** `where` equates a reference attribute on `var` with a request reference field (`request.order_id`), a
+  scalar-bound object's id (`order.id`), or a reference field of a scalar-bound object (`other.order_id`) targeting the same kind of object.
+- **Correlation join.** On a correlation place, a `select` variable can appear on one component keyed by a scalar component and optionally on
+  a second input place (such as `input: ["Assigned(order, c)", "Courier.ON_SHIFT(c)"] output: ["Delivered(order, c)", "Courier.ON_SHIFT(c)"]`
+  with `select: { var: "c" }`). The binding is every object present in all of those input flows (and satisfying `where`, if given).
+- **Maximal, possibly empty, atomic.** Following the `=`-template inscriptions of
+  [Gianola, Montali and Winkler, arXiv:2505.15409](https://arxiv.org/abs/2505.15409) (Definition 6) and
+  [van der Aalst and Berti, arXiv:2010.02047](https://arxiv.org/abs/2010.02047) (Definition 5.4), every matching token moves in one atomic
+  firing; zero matches leaves the transition enabled and moves nothing on that arc.
+- **Same place and bulk `set`.** Taking and returning the same place on both sides applies each `set` to every bound object.
+- **Callers, channel receivers and spontaneous transitions.** Because no caller supplies the ids, `select` works on caller-driven
+  transitions, channel receivers (including receivers that touch correlation places), and `spontaneous: true` transitions (together with at
+  least one scalar input).
 
 If the id of a new object is in the response, Conform makes it; if it is in the request, the caller chooses it.
 
@@ -427,6 +461,7 @@ missing, so nothing is drawn. `conform prove` refuses every error.
 | rpc | `(conform.method).action = {...}` | a transition. If one rpc of a service has it, all of them need it or `forward`. In it stand: |
 | in `action` | `input: ["Job.QUEUED", "Machine.IDLE"]` | the places that it takes objects from; `"Job.QUEUED \| Job.DONE"` for a choice, `"Job.QUEUED(first)"` for a name |
 | | `all: "job"` | transfer the entire nonempty unary input place bound to `job` |
+| | `select: { var: "picked" where: "picked.order_id == request.order_id" }` | bind every matching token (possibly none) by reference equality and/or correlation-place join |
 | | `output: "Running"` | the places that it puts them into. An object that is not in `input` is new |
 | | `guard: "job.tries < 3"` | a condition; repeat it for more |
 | | `set: { field: "job.tries" to: "job.tries + 1" }` | a field that changes; repeat it for more |
@@ -437,7 +472,7 @@ missing, so nothing is drawn. `conform prove` refuses every error.
 | enum value | `[(conform.state).terminal = true]` | the object is finished |
 | | `[(conform.state).interface = true]` | the transitions of a joining file may use the state |
 | | `[(conform.state) = { leave_by: "this.since + duration('1h')" on_leave_by: "Mails.GiveUp" }]` | the deadline of the state, and the transition at that time; a list for more |
-| message | `(conform.message).place = {}` | a shared place. In it can stand `leave_by`, `on_leave_by` and `invariant` |
+| message | `(conform.message).place = {}` | a shared place. In it can stand `leave_by`, `on_leave_by`, `invariant` and `correlation` |
 | | `(conform.message).invariant = "this.tries <= 3"` | a rule about each object. It is proved, and no transition is refused for it; repeat it for more |
 | | `(conform.message).from = "jobs.JobDone"` | in a joining file: the message of a part that is passed on |
 | field | `[(conform.field).decimal = 2]` | the integer counts hundredths; at most 18 |

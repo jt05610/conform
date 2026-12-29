@@ -107,7 +107,7 @@ impl Net {
         let mut columns: Vec<Column> = vec![];
         let mut varies = vec![false; places.len()];
         for t in &m.transitions {
-            for split in splits(t)? {
+            for split in splits(&m, t)? {
                 let mut column = Column {
                     id: match split.labels.is_empty() {
                         true => t.id.clone(),
@@ -352,10 +352,14 @@ fn compositions(k: usize, m: usize) -> Vec<Vec<usize>> {
         .collect()
 }
 
-fn splits(t: &TransitionDecl) -> Result<Vec<Split<'_>>, NotDecided> {
+fn splits<'a>(m: &NormalizedModel, t: &'a TransitionDecl) -> Result<Vec<Split<'a>>, NotDecided> {
     let mut out = vec![Split::default()];
     for r in &t.arc_variables {
-        if r.input == InputMode::All && t.input_places(&r.name).count() > 1 {
+        let non_corr_in = t
+            .input_places(&r.name)
+            .filter(|p| !m.place(p).is_some_and(|pl| pl.correlation))
+            .count();
+        if r.select.is_none() && r.input == InputMode::All && non_corr_in > 1 {
             return Err(NotDecided(
                 "an arc variable needs a token in every one of several input states",
             ));
@@ -585,15 +589,33 @@ pub(crate) fn simplex(a: &[Vec<i128>], b: &[i128]) -> Option<MarkingEq> {
 /// Integers `y >= 0` with `y·c < 0` for every vector `c` of `change`, or `None` when some of the
 /// vectors, repeated, add up to one with no negative entry (Farkas). Each `c` has the same length.
 pub fn decreasing_weights(change: &[Vec<i128>]) -> Result<Option<Vec<i128>>, NotDecided> {
-    let (nt, np) = (change.len(), change.first().map_or(0, Vec::len));
-    // Rows: `Σ x_t·c_t[p] - s_p = 0` for each entry, and `Σ x_t = 1`, over `x, s >= 0`.
+    decreasing_weights_with(change, &[])
+}
+
+/// Nonnegative `w` with `c · w <= -1` for every `c` in `strict` and `d · w <= 0` for every `d` in
+/// `nonincreasing`.
+pub fn decreasing_weights_with(
+    strict: &[Vec<i128>],
+    nonincreasing: &[Vec<i128>],
+) -> Result<Option<Vec<i128>>, NotDecided> {
+    let (ns, nn) = (strict.len(), nonincreasing.len());
+    let np = strict
+        .first()
+        .or_else(|| nonincreasing.first())
+        .map_or(0, Vec::len);
+    // Rows: `Σ x_t·c_t[p] + Σ z_k·d_k[p] - s_p = 0` for each entry, and `Σ x_t = 1`, over `x, z, s >= 0`.
     let mut a: Vec<Vec<i128>> = (0..np)
         .map(|p| {
             let slack = (0..np).map(|k| -i128::from(k == p));
-            change.iter().map(|c| c[p]).chain(slack).collect()
+            strict
+                .iter()
+                .map(|c| c[p])
+                .chain(nonincreasing.iter().map(|d| d[p]))
+                .chain(slack)
+                .collect()
         })
         .collect();
-    a.push((0..nt + np).map(|j| i128::from(j < nt)).collect());
+    a.push((0..ns + nn + np).map(|j| i128::from(j < ns)).collect());
     let b: Vec<i128> = (0..=np).map(|i| i128::from(i == np)).collect();
     match simplex(&a, &b).ok_or(OVERFLOW)? {
         MarkingEq::Solvable => Ok(None),

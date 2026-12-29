@@ -22,6 +22,7 @@ pub(crate) fn as_pairs(ir: &Ir) -> Ir {
                 },
                 source: p.types[0],
                 target,
+                correlation: p.correlation,
                 span: p.span,
             });
         }
@@ -87,7 +88,9 @@ pub(crate) fn as_pairs(ir: &Ir) -> Ir {
         a.vectors.clear();
     }
     for (p, first) in ir.places.iter().zip(&pairs) {
-        whole_tokens(ir, p, *first, &mut out.model_invariants);
+        if !p.correlation {
+            whole_tokens(ir, p, *first, &mut out.model_invariants);
+        }
     }
     for s in out.types.iter_mut().flat_map(|t| &mut t.states) {
         s.place = None;

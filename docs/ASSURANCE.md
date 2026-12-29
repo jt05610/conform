@@ -9,7 +9,7 @@ means that a search took the transitions, with a few objects. **Tested** means t
 | Claim | Support | Limits |
 | --- | --- | --- |
 | An object is in at most one place, and the objects of a shared place exist | proved | |
-| The rules of the model hold: `buf.validate` rules, `invariant`, and that an object in a shared place is there with one of each other kind | proved | the numbers of the proof have no limit in size; [more](#the-lean-proofs) |
+| The rules of the model hold: `buf.validate` rules, `invariant`, and that an object in an exclusive shared place is there with one of each other kind | proved | correlation places (`correlation: true`) are many-to-many and have no 1-to-1 multiplicity proof; the numbers of the proof have no limit in size; [more](#the-lean-proofs) |
 | A transition or state that the plain net cannot reach never happens | exact calculation (plain net) | guards, ids and time only remove runs; [more](#the-analysis) |
 | From each state that an object got to, some transitions bring an object to an end | seen | it can happen, not that it can for each object; [more](#the-ways-to-an-end) |
 | At a deadline with `on_leave_by`, one of its transitions is possible | proved | not that it is taken in time; [more](#deadlines-and-spontaneous-transitions) |
@@ -33,11 +33,13 @@ Instead of listing every combination of objects across joined parts, `prove` rea
 - **Cannot happen:** unmarked cotraps (Reisig, *Understanding Petri Nets*, Ch. 10.2, Theorem 7) and the marking equation over natural numbers
   with unmarked-cotrap cuts (Ch. 15.2, Theorems 21–22; Colom & Silva 1991; Esparza & Melzer 2000). Guards, ids, deadlines, turns and
   priority only remove runs, so a transition or state that is unreachable in the plain net is unreachable in the model too.
-- **Variable arcs.** The marking equation samples zero and one object for caller-selected sets and one for a transfer.
-  When larger bindings are possible, failure to find a solution is inconclusive. The checker verifies every selected id.
-  For `all` it also checks equality with the entire input place during firing and replay. The engine takes an exclusive
-  lock on the object table for a transfer, which can delay unrelated writers. See the
-  [binding and transfer definitions](model.md#places-and-transitions), the `multi_state` tests and the engine's `calls` tests.
+- **Variable arcs and `select`.** The marking equation samples zero and one object for caller-selected sets and `select` arcs, and one
+  for a transfer (`all`). When larger bindings are possible, failure to find a solution is inconclusive. The checker verifies every selected
+  id. For `all` it checks equality with the entire input place during firing and replay. For `select` it checks exact equality with every
+  token matching the reference filter and/or correlation input places (possibly empty), and the search computes that set deterministically
+  from the marking without branching over subsets. The engine takes an exclusive lock on the `object` table for `all` and `select`, which
+  can delay unrelated writers. See the [binding and synchronization definitions](model.md#places-and-transitions), the `multi_state` and
+  `search` tests, and the engine's `calls` and `receive` tests.
 - **Can happen:** a solution of the marking equation gives how many times each transition would occur, not the order. Each candidate is replayed on the
   engine's own checker in deterministic order, up to a fixed replay budget (up to 8 objects of each type and 8 messages in flight per channel as
   needed, though the report names the largest count actually used). Only a replayed run counts as evidence.
@@ -115,8 +117,11 @@ The precise claims and assumptions come from the generated Lean definitions.
 | A deadline has an enabled response, a message can reach a receiver, or a migration preserves rules | These are Conform-specific obligations. See [the emitter](../crates/conform-lean/src/emitter.rs) and [the receiver proofs](../crates/conform-lean/src/receive.rs). |
 
 The marking equation and cotrap calculations above belong to the Rust analysis. Lean checks the generated proof terms separately. A shared place
-is written for Lean as pairs of objects. Every theorem may rest only on Lean's three usual axioms (`propext`,
-`Classical.choice`, `Quot.sound`), and Conform checks which ones Lean reports.
+is written for Lean as pairs of objects; exclusive shared places get 1-to-1 multiplicity proofs, while correlation places (`correlation: true`)
+are many-to-many relations whose endpoint liveness (`thm_rel_endpoints_live`) is still proved. For `select` arcs on channel receivers and
+spontaneous transitions, Lean encodes maximality directly on the transition (`h_where`, `h_all`), constructs exact filtered bindings over the
+finite set of live objects for `thm_receivable`, and proves non-increasing energy over selected objects for `thm_settles`. Every theorem may
+rest only on Lean's three usual axioms (`propext`, `Classical.choice`, `Quot.sound`), and Conform checks which ones Lean reports.
 
 - **The translation is tested, not proved.** Conform writes the model down for Lean. If it wrote it wrongly, Lean would prove something
   else.

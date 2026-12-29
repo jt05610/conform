@@ -141,6 +141,9 @@ fn emit_model(
 
     let mut mult_theorems: BTreeMap<(usize, bool), String> = BTreeMap::new();
     for (ri, rel) in ir.relations.iter().enumerate() {
+        if rel.correlation {
+            continue;
+        }
         for (is_target_mult, suffix, owner, other) in [
             (true, "per_source", rel.source, rel.target),
             (false, "per_target", rel.target, rel.source),
@@ -1913,10 +1916,16 @@ fn emit_one_action(
         } else {
             push_field(format!("({b} : List {})", names.ty_id[r.ty]));
             push_field(format!("(h_nodup_{b} : {b}.Nodup)"));
-            push_field(format!(
-                "(h_card_{b} : {} ≤ {b}.length ∧ {b}.length ≤ {})",
-                r.min, r.max
-            ));
+            if r.max == u32::MAX {
+                if r.min > 0 {
+                    push_field(format!("(h_card_{b} : {} ≤ {b}.length)", r.min));
+                }
+            } else {
+                push_field(format!(
+                    "(h_card_{b} : {} ≤ {b}.length ∧ {b}.length ≤ {})",
+                    r.min, r.max
+                ));
+            }
         }
     }
 
@@ -1998,6 +2007,8 @@ fn emit_one_action(
         if single(r) {
             if r.created {
                 push_field(format!("(h_fresh_{b} : st.{sf} {b} = none)"));
+            } else if r.inputs.is_empty() {
+                push_field(format!("(h_live_{b} : st.{sf} {b} ≠ none)"));
             } else {
                 let disj: Vec<String> = r
                     .inputs
@@ -2014,12 +2025,61 @@ fn emit_one_action(
                 .iter()
                 .map(|&si| format!("st.{sf} x = some .{}", names.states[r.ty][si]))
                 .collect();
-            push_field(format!("(h_in_{b} : ∀ x ∈ {b}, {})", disj.join(" ∨ ")));
+            if !disj.is_empty() {
+                push_field(format!("(h_in_{b} : ∀ x ∈ {b}, {})", disj.join(" ∨ ")));
+            }
             if r.whole_place {
                 push_field(format!(
                     "(h_all_{b} : ∀ x, ({}) → x ∈ {b})",
                     disj.join(" ∨ ")
                 ));
+            }
+            if let Some(sel) = &r.select {
+                let mut clauses: Vec<String> = Vec::new();
+                if !disj.is_empty() {
+                    clauses.push(format!("({})", disj.join(" ∨ ")));
+                }
+                for req in &action.requires {
+                    let rf = names.rel_field(req.relation);
+                    if req.owner_arc_variable == ri {
+                        let tb = &arc_binders[req.member_arc_variable];
+                        clauses.push(format!("st.{rf} x {tb} none"));
+                    } else if req.member_arc_variable == ri {
+                        let fb = &arc_binders[req.owner_arc_variable];
+                        clauses.push(format!("st.{rf} {fb} x none"));
+                    }
+                }
+                if let Some(filter) = &sel.filter {
+                    match names.attr_field(r.ty, &filter.attribute).and_then(|af| {
+                        translate_action_expr(
+                            ir,
+                            names,
+                            ai,
+                            &filter.value,
+                            "st",
+                            &arc_binders,
+                            &param_binders,
+                            None,
+                        )
+                        .map(|rhs| (af, rhs.text))
+                    }) {
+                        Ok((af, rhs)) => {
+                            push_field(format!("(h_where_{b} : ∀ x ∈ {b}, st.{af} x = {rhs})"));
+                            clauses.push(format!("st.{af} x = {rhs}"));
+                        }
+                        Err(m) => diags.push(diag(
+                            "unsupported_guard_expr",
+                            format!("/ir/actions/{ai}/arc_variables/{ri}"),
+                            m,
+                        )),
+                    }
+                }
+                if !clauses.is_empty() {
+                    push_field(format!(
+                        "(h_all_{b} : ∀ x, {} → x ∈ {b})",
+                        clauses.join(" ∧ ")
+                    ));
+                }
             }
         }
     }
@@ -2047,9 +2107,26 @@ fn emit_one_action(
         let rf = names.rel_field(req.relation);
         let [owner, member] =
             [req.owner_arc_variable, req.member_arc_variable].map(|i| &arc_binders[i]);
-        push_field(format!(
-            "(h_req_{qi} : (∃ q_req, st.{rf} {owner} {member} q_req))"
-        ));
+        let (so, sm) = (
+            single(&action.arc_variables[req.owner_arc_variable]),
+            single(&action.arc_variables[req.member_arc_variable]),
+        );
+        match (so, sm) {
+            (true, true) => push_field(format!(
+                "(h_req_{qi} : (∃ q_req, st.{rf} {owner} {member} q_req))"
+            )),
+            (true, false) => push_field(format!(
+                "(h_req_{qi} : ∀ x ∈ {member}, st.{rf} {owner} x none)"
+            )),
+            (false, true) => push_field(format!(
+                "(h_req_{qi} : ∀ x ∈ {owner}, st.{rf} x {member} none)"
+            )),
+            (false, false) => diags.push(diag(
+                "unsupported_relation_arc",
+                format!("/ir/actions/{ai}/requires/{qi}"),
+                "both endpoints of a relation arc are sets",
+            )),
+        }
     }
 
     for (gi, g) in action.guards.iter().enumerate() {
@@ -2092,17 +2169,43 @@ fn emit_one_action(
             .unwrap_or_else(|| format!("st.{}", names.rel_field(ri)));
         let fb = &arc_binders[op.from_arc_variable];
         let tb = &arc_binders[op.to_arc_variable];
+        let sf_one = single(&action.arc_variables[op.from_arc_variable]);
+        let st_one = single(&action.arc_variables[op.to_arc_variable]);
+        let corr = ir.relations[ri].correlation;
+        let pred = match (sf_one, st_one) {
+            (true, true) => format!("r_a = {fb} ∧ r_b = {tb} ∧ r_q = none"),
+            (true, false) => format!("r_a = {fb} ∧ r_b ∈ {tb} ∧ r_q = none"),
+            (false, true) => format!("r_a ∈ {fb} ∧ r_b = {tb} ∧ r_q = none"),
+            (false, false) => {
+                diags.push(diag(
+                    "unsupported_relation_arc",
+                    format!("/ir/actions/{ai}/ops/{oi}"),
+                    "both endpoints of a relation op are sets",
+                ));
+                continue;
+            }
+        };
         let (precond, next_expr) = match op.kind {
             OpKind::Link => (
-                format!("¬({prior} {fb} {tb} none)"),
-                format!("(fun r_a r_b r_q => ({prior} r_a r_b r_q) ∨ (r_a = {fb} ∧ r_b = {tb} ∧ r_q = none))"),
+                if corr {
+                    None
+                } else {
+                    Some(format!("¬({prior} {fb} {tb} none)"))
+                },
+                format!("(fun r_a r_b r_q => ({prior} r_a r_b r_q) ∨ ({pred}))"),
             ),
             OpKind::Unlink => (
-                format!("{prior} {fb} {tb} none"),
-                format!("(fun r_a r_b r_q => ({prior} r_a r_b r_q) ∧ ¬(r_a = {fb} ∧ r_b = {tb} ∧ r_q = none))"),
+                if sf_one && st_one {
+                    Some(format!("{prior} {fb} {tb} none"))
+                } else {
+                    None
+                },
+                format!("(fun r_a r_b r_q => ({prior} r_a r_b r_q) ∧ ¬({pred}))"),
             ),
         };
-        push_field(format!("(h_op_{oi} : {precond})"));
+        if let Some(precond) = precond {
+            push_field(format!("(h_op_{oi} : {precond})"));
+        }
         rel_exprs.insert(ri, next_expr);
     }
 
@@ -2751,6 +2854,14 @@ fn emit_rel_live_branch(
             "{pad}have h_old := hinv{} a b q",
             rel_proj(ri, ir.relations.len())
         ));
+        for (qi, req) in action.requires.iter().enumerate() {
+            if req.relation != ri {
+                w.line(&format!(
+                    "{pad}have h_live_req_{qi} := hinv{}",
+                    rel_proj(req.relation, ir.relations.len())
+                ));
+            }
+        }
     }
     w.line(&format!("{pad}grind"));
 }

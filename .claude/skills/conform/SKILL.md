@@ -58,7 +58,10 @@ If several files are joined, give `prove` the file that joins them. `--json` pri
 
 - Objects that must change together change in one transition. Between two calls, a caller can stop.
 - For a single object, use a string id. For a caller-selected set use a repeated string id, which permits the empty set.
-  For a nonempty whole-place transfer, omit that id and use `all: "job"` with `input: "Job.QUEUED"`. If one object belongs to another, keep a reference and compare it in a
+  For a nonempty whole-place transfer, omit that id and use `all: "job"` with `input: "Job.QUEUED"`. For a marking-determined exact
+  synchronization (possibly empty, usable on callers, channel receivers and spontaneous transitions), omit that id and use
+  `select: { var: "picked" where: "picked.order_id == request.order_id" }` (or join a correlation place with a second place via
+  `select: { var: "c" }`). If one object belongs to another, keep a reference and compare it in a
   guard, `job.customer_id == customer.id`, so that no caller can name a wrong combination.
 - A transition that follows from the states alone is `spontaneous: true`. Do not write a program that watches the state and
   decides: it would be a second model that nobody proves. `prove` refuses spontaneous transitions that can go round for ever.
@@ -67,6 +70,7 @@ If several files are joined, give `prove` the file that joins them. `--json` pri
 
 - If so, give them a shared place, a message with `(conform.message).place`: a pizza and an oven in `Baking`. The oven is then
   in no other state, so "one pizza at a time" needs no rule.
+- If a pair has status of its own while both objects keep their own states (many-to-many), use `option (conform.message).place = { correlation: true };`.
 - If one only belongs to the other, and any number may, keep a `(conform.field).reference`.
 - A reference is never empty. "Not there yet" is an object that does not exist yet, not an empty text or a flag.
 - A model with a shared place cannot be changed yet once its database has transitions.

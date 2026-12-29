@@ -40,7 +40,7 @@ export PATH="$HOME/.local/bin:$PATH"
 This also installs a prerelease:
 
 ```sh
-curl -fsSL https://github.com/jt05610/conform/releases/latest/download/install.sh | CONFORM_VERSION=0.6.2 sh
+curl -fsSL https://github.com/jt05610/conform/releases/latest/download/install.sh | CONFORM_VERSION=0.6.3 sh
 ```
 
 ## Update

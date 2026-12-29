@@ -499,3 +499,221 @@ fn the_clock_of_the_search_takes_whole_tokens() {
     let missed = (&found.never_taken, &found.never_reached);
     assert!(missed.0.is_empty() && missed.1.is_empty(), "{missed:?}");
 }
+
+#[test]
+fn select_channel_receiver_does_not_branch_over_subsets() {
+    let orders = r#"syntax = "proto3";
+package orders;
+import "conform/options.proto";
+message Order {
+  enum State { UNSPECIFIED = 0; OPEN = 1; CLOSED = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+message OrderCancelled { string order_id = 1 [(conform.field).reference = "Order"]; }
+service Orders {
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = { output: "Order.OPEN" };
+  }
+  rpc Cancel(CancelRequest) returns (CancelResponse) {
+    option (conform.method).action = {
+      input: "Order.OPEN"
+      output: "Order.CLOSED"
+      emit: "orders.OrderCancelled{order_id: request.order_id}"
+    };
+  }
+}
+message OpenRequest { string order_id = 1; }
+message OpenResponse {}
+message CancelRequest { string order_id = 1; }
+message CancelResponse {}
+"#;
+    let items = r#"syntax = "proto3";
+package items;
+import "conform/options.proto";
+import "orders.proto";
+message Item {
+  enum State { UNSPECIFIED = 0; PICKED = 1; PACKED = 2; DROPPED = 3 [(conform.state).terminal = true]; }
+  State state = 1;
+  string order_id = 2 [(conform.field).reference = "orders.Order"];
+}
+service Items {
+  rpc Pick(PickRequest) returns (PickResponse) {
+    option (conform.method).action = {
+      output: "Item.PICKED"
+      set: { field: "item.order_id" to: "request.order_id" }
+    };
+  }
+  rpc Pack(PackRequest) returns (PackResponse) {
+    option (conform.method).action = { input: "Item.PICKED" output: "Item.PACKED" };
+  }
+  rpc DropAll(DropAllRequest) returns (DropAllResponse) {
+    option (conform.method).action = {
+      input: ["Item.PICKED(picked)", "Item.PACKED(packed)"]
+      output: ["Item.DROPPED(picked)", "Item.DROPPED(packed)"]
+      select: { var: "picked" where: "picked.order_id == request.order_id" }
+      select: { var: "packed" where: "packed.order_id == request.order_id" }
+    };
+  }
+}
+message PickRequest { string item_id = 1; string order_id = 2 [(conform.field).reference = "orders.Order"]; }
+message PickResponse {}
+message PackRequest { string item_id = 1; }
+message PackResponse {}
+message DropAllRequest { string order_id = 1 [(conform.field).reference = "orders.Order"]; }
+message DropAllResponse {}
+"#;
+    let shop = r#"syntax = "proto3";
+package shop;
+import "conform/options.proto";
+import "orders.proto";
+import "items.proto";
+option (conform.file).channel = {
+  from: "orders.OrderCancelled"
+  to: "items.Items.DropAll"
+};
+"#;
+    let ir = ir_of(&[
+        ("orders.proto", orders),
+        ("items.proto", items),
+        ("shop.proto", shop),
+    ]);
+    let mut saw_two_at_once = false;
+    let found = search_each(&ir, &objects(2), &mut |f| {
+        let Some(step) = f.step else { return };
+        if step.action != "Items.DropAll" {
+            return;
+        }
+        let moved = step.objects.get("picked").map_or(0, Vec::len)
+            + step.objects.get("packed").map_or(0, Vec::len);
+        if moved == 2 {
+            saw_two_at_once = true;
+        }
+        // After DropAll for order_id, NO item of that order may remain in PICKED or PACKED.
+        let ord = f.data["order_id"].as_str().unwrap();
+        for place in ["ItemPicked", "ItemPacked"] {
+            if let Some(tokens) = f.after.marking.get(place) {
+                for id in tokens {
+                    assert_ne!(
+                        f.after.objects[id]
+                            .attributes
+                            .get("order_id")
+                            .and_then(|v| v.as_str()),
+                        Some(ord),
+                        "DropAll left a matching item behind: {step:?}"
+                    );
+                }
+            }
+        }
+    })
+    .unwrap();
+    assert!(found.broken.is_none(), "{found:?}");
+    assert!(found.never_taken.is_empty(), "{:?}", found.never_taken);
+    assert!(found.never_reached.is_empty(), "{:?}", found.never_reached);
+    assert!(
+        saw_two_at_once,
+        "expected DropAll to move two matching items atomically"
+    );
+}
+
+#[test]
+fn correlation_place_channel_receiver_moves_matching_pairs_only() {
+    let orders = r#"syntax = "proto3";
+package orders;
+import "conform/options.proto";
+message Order {
+  enum State { UNSPECIFIED = 0; OPEN = 1; CLOSED = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+message RouteClosed { string order_id = 1 [(conform.field).reference = "Order"]; }
+service Orders {
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (conform.method).action = { output: "Order.OPEN" };
+  }
+  rpc Close(CloseRequest) returns (CloseResponse) {
+    option (conform.method).action = {
+      input: "Order.OPEN"
+      output: "Order.CLOSED"
+      emit: "orders.RouteClosed{order_id: request.order_id}"
+    };
+  }
+}
+message OpenRequest { string order_id = 1; }
+message OpenResponse {}
+message CloseRequest { string order_id = 1; }
+message CloseResponse {}
+"#;
+    let couriers = r#"syntax = "proto3";
+package couriers;
+import "conform/options.proto";
+import "orders.proto";
+message Courier {
+  enum State { UNSPECIFIED = 0; ON_SHIFT = 1; OFF_SHIFT = 2; RETIRED = 3 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+message Assigned {
+  option (conform.message).place = { correlation: true };
+  string order_id = 1 [(conform.field).reference = "orders.Order"];
+  string courier_id = 2 [(conform.field).reference = "Courier"];
+}
+message Delivered {
+  option (conform.message).place = { correlation: true };
+  string order_id = 1 [(conform.field).reference = "orders.Order"];
+  string courier_id = 2 [(conform.field).reference = "Courier"];
+}
+service Couriers {
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (conform.method).action = { output: "Courier.ON_SHIFT" };
+  }
+  rpc OffShift(OffShiftRequest) returns (OffShiftResponse) {
+    option (conform.method).action = { input: "Courier.ON_SHIFT" output: "Courier.OFF_SHIFT" };
+  }
+  rpc Retire(RetireRequest) returns (RetireResponse) {
+    option (conform.method).action = { input: "Courier.ON_SHIFT | Courier.OFF_SHIFT" output: "Courier.RETIRED" };
+  }
+  rpc Assign(AssignRequest) returns (AssignResponse) {
+    option (conform.method).action = {
+      input: ["Courier.ON_SHIFT"]
+      output: ["Courier.ON_SHIFT", "Assigned"]
+    };
+  }
+  rpc DeliverOnShift(DeliverOnShiftRequest) returns (DeliverOnShiftResponse) {
+    option (conform.method).action = {
+      input: ["Assigned(order, c)", "Courier.ON_SHIFT(c)"]
+      output: ["Delivered(order, c)", "Courier.ON_SHIFT(c)"]
+      select: { var: "c" }
+    };
+  }
+}
+message AddRequest { string courier_id = 1; }
+message AddResponse {}
+message OffShiftRequest { string courier_id = 1; }
+message OffShiftResponse {}
+message RetireRequest { string courier_id = 1; }
+message RetireResponse {}
+message AssignRequest { string order_id = 1 [(conform.field).reference = "orders.Order"]; string courier_id = 2; }
+message AssignResponse {}
+message DeliverOnShiftRequest { string order_id = 1 [(conform.field).reference = "orders.Order"]; }
+message DeliverOnShiftResponse {}
+"#;
+    let dispatch = r#"syntax = "proto3";
+package dispatch;
+import "conform/options.proto";
+import "orders.proto";
+import "couriers.proto";
+option (conform.file).channel = {
+  from: "orders.RouteClosed"
+  to: "couriers.Couriers.DeliverOnShift"
+};
+"#;
+    let ir = ir_of(&[
+        ("orders.proto", orders),
+        ("couriers.proto", couriers),
+        ("dispatch.proto", dispatch),
+    ]);
+    let found = search(&ir, &objects(2)).unwrap();
+    assert!(found.broken.is_none(), "{found:?}");
+    assert!(found.never_taken.is_empty(), "{:?}", found.never_taken);
+    assert!(found.never_reached.is_empty(), "{:?}", found.never_reached);
+    let sound = conform_verify::compositional::compositional_soundness(&ir, &found).unwrap();
+    assert!(sound.ok, "{sound:#?}");
+}

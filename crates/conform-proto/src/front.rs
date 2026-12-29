@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[serde(default)]
 struct ActionOpt {
     all: Vec<String>,
+    select: Vec<SelectOpt>,
     guard: Vec<String>,
     activity: String,
     emit: Vec<String>,
@@ -32,6 +33,14 @@ struct ActionOpt {
     input: Vec<String>,
     output: Vec<String>,
     set: Vec<SetOpt>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SelectOpt {
+    var: String,
+    #[serde(rename = "where")]
+    where_: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -261,7 +270,17 @@ fn keep_used(ir: &mut Ir, d: &mut Vec<Diagnostic>) {
             .iter()
             .flat_map(|g| [&g.left, &g.right])
             .chain(a.updates.iter().chain(&a.time_updates).map(|u| &u.value))
+            .chain(
+                a.arc_variables
+                    .iter()
+                    .filter_map(|r| Some(&r.select.as_ref()?.filter.as_ref()?.value)),
+            )
             .chain(a.emits.iter().flat_map(|e| e.set.iter().map(|(_, v)| v)));
+        for r in &a.arc_variables {
+            if let Some(f) = r.select.as_ref().and_then(|s| s.filter.as_ref()) {
+                attrs.insert((r.ty, f.attribute.clone()));
+            }
+        }
         for e in exprs {
             for t in &e.terms {
                 match &t.operand {
@@ -362,7 +381,7 @@ fn keep_used(ir: &mut Ir, d: &mut Vec<Diagnostic>) {
     }
 }
 
-/// The engine supplies a spontaneous action with one object per arc and with new ids, nothing else.
+/// The engine supplies a spontaneous action with one object per scalar arc, select sets from the marking, and new ids.
 fn spontaneous(a: &ActionIr, d: &mut Vec<Diagnostic>) {
     let mut refuse = |what: String| {
         let text = format!("spontaneous action `{}` {what}", a.name);
@@ -372,14 +391,24 @@ fn spontaneous(a: &ActionIr, d: &mut Vec<Diagnostic>) {
         refuse("reads a request parameter, which the engine does not supply".into());
     }
     for r in &a.arc_variables {
-        if r.min != 1 || r.max != 1 {
+        if r.select.is_none() && (r.min != 1 || r.max != 1) {
             refuse(format!(
-                "binds a set of objects to `{}`; each arc must bind exactly one",
+                "binds a set of objects to `{}`; each non-select arc must bind exactly one",
                 r.name
             ));
         }
     }
-    if a.arc_variables.iter().all(|r| r.created) {
+    let consumes_scalar_state = a
+        .arc_variables
+        .iter()
+        .any(|r| !r.created && r.select.is_none() && !r.inputs.is_empty());
+    let consumes_scalar_corr = a.vectors.iter().any(|v| {
+        v.input
+            && v.variables
+                .iter()
+                .all(|&ri| a.arc_variables[ri].select.is_none())
+    });
+    if !consumes_scalar_state && !consumes_scalar_corr {
         refuse("consumes no existing object, so it would fire forever".into());
     }
     let supplied = |f: &String| {
@@ -585,6 +614,7 @@ impl<'a> Cx<'a> {
             match site.option.as_str() {
                 "conform.action.guard" => tail.extend([3, i]),
                 "conform.action.set" => tail.extend([4, i]),
+                "conform.action.select" => tail.extend([9, i]),
                 _ => {}
             }
             return self.at(m.parent_file().index(), m.path(), &tail);
@@ -1395,6 +1425,17 @@ impl<'a> Cx<'a> {
             if deadline.0.is_empty() && deadline.1.is_empty() {
                 continue;
             }
+            if place.correlation {
+                self.error(
+                    "bad_place",
+                    place.span,
+                    format!(
+                        "correlation place `{}` cannot have `leave_by` or `on_leave_by`",
+                        place.name
+                    ),
+                );
+                continue;
+            }
             let what = format!("place `{}`", place.name);
             let names = place.variables.iter().cloned().zip(place.types.iter());
             let vars = names.enumerate().map(|(i, (n, &t))| (n, i, t)).collect();
@@ -1680,10 +1721,46 @@ impl<'a> Cx<'a> {
                 span,
             });
         }
+        self.selects(method, &opt.select, &mut a, ir);
         self.sets(method, &opt.set, &mut a, ir);
         self.cel_action(method, &opt, &mut a, ir);
         self.emits(method, &opt, &mut a, ir);
         ir.actions.push(a);
+    }
+
+    fn selects(
+        &mut self,
+        method: &MethodDescriptor,
+        selects: &[SelectOpt],
+        a: &mut ActionIr,
+        ir: &Ir,
+    ) {
+        for (i, sel) in selects.iter().enumerate() {
+            if sel.where_.is_empty() {
+                continue;
+            }
+            let Some(ri) = a.arc_variables.iter().position(|r| r.name == sel.var) else {
+                continue;
+            };
+            let Some((c, span)) =
+                self.cel(method.full_name(), "conform.action.select", i, &sel.where_)
+            else {
+                continue;
+            };
+            let scope = Scope {
+                arc_variables: &a.arc_variables,
+                params: &a.params,
+                time_params: &a.time_params,
+                request: a.request.as_deref().unwrap_or_default(),
+                ..Scope::new(ir)
+            };
+            let mut t = Tr::new(self.pool, &c.checked_expr, span, scope);
+            let filter = t.select_filter(&sel.var);
+            self.d.append(&mut t.d);
+            if let (Some(f), Some(s)) = (filter, a.arc_variables[ri].select.as_mut()) {
+                s.filter = Some(f);
+            }
+        }
     }
 
     /// Activity names are how the log tells actions apart, so two actions may not share one.

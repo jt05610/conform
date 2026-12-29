@@ -116,7 +116,8 @@ fn bindings(
 ) -> Result<BTreeMap<String, Vec<String>>, EngineError> {
     let mut out = BTreeMap::new();
     let arcs = action.arc_variables.iter();
-    for a in arcs.filter(|a| !a.created && !a.whole_place && a.bind.is_none()) {
+    for a in arcs.filter(|a| !a.created && !a.whole_place && a.select.is_none() && a.bind.is_none())
+    {
         out.insert(
             a.name.clone(),
             request_ids(request, &a.field, a.min, a.max)?,
@@ -182,7 +183,11 @@ impl Engine {
             .ok_or_else(|| EngineError::UnknownTransition(command.step.clone()))?;
         let request = canonical_request(&self.model, action, &request)?;
         let bindings = bindings(action, &request)?;
-        if !action.arc_variables.iter().any(|r| r.whole_place) {
+        if !action
+            .arc_variables
+            .iter()
+            .any(|r| r.whole_place || r.select.is_some())
+        {
             check_event_size(&self.model, action, &request, &bindings)?;
         }
         let pool = self.model.descriptors.pool();
