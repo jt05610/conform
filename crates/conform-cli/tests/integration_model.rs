@@ -146,7 +146,7 @@ fn a_model_with_errors_is_drawn_if_its_net_is_whole() {
     assert_eq!(
         red(&dot.unwrap()),
         [
-            r##""p0_2" -> "a1" [color="#ff0000", fontcolor="#ff0000", penwidth=3, label="one of\nleaves_terminal"];"##
+            r##""p0_2" -> "a1_v1" [color="#ff0000", fontcolor="#ff0000", penwidth=3, label="leaves_terminal"];"##
         ]
     );
 

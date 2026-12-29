@@ -181,6 +181,39 @@ fn num() {
     assert_eq!((dep.params[0].name.as_str(), dep.params[0].scale), ("k", 1));
 }
 
+#[test]
+fn guards_can_join_objects_through_a_shared_reference() {
+    let p = guards("references.proto");
+    let join = p.actions.iter().find(|a| a.name == "C.Join").unwrap();
+    assert_eq!(join.guards.len(), 1);
+    let guard = format!("{:?}", join.guards[0]);
+    assert!(
+        guard.contains("arc_variable: \"left\", attribute: \"resource_id\""),
+        "{guard}"
+    );
+    assert!(
+        guard.contains("arc_variable: \"right\", attribute: \"resource_id\""),
+        "{guard}"
+    );
+}
+
+#[test]
+fn a_reference_join_must_name_the_same_kind_of_object() {
+    let right = r#"message Right {
+  enum State { UNSPECIFIED = 0; OPEN = 1; }
+  State state = 1;
+  string resource_id = 2 [(conform.field).reference = "Resource"];
+}"#;
+    let other = right.replace("reference = \"Resource\"", "reference = \"OtherResource\"");
+    let src = include_str!("guards/references.proto")
+        .replace("message Resource {", "message OtherResource { enum State { UNSPECIFIED = 0; OPEN = 1; } State state = 1; }\nmessage Resource {")
+        .replace(right, &other);
+    let ds = inline("wrong_reference_join", &src);
+    let a = front::analyze(&ds, &celcheck(&ds, "wrong_reference_join", None));
+    let codes: Vec<_> = a.diagnostics.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"cel_type"), "{:#?}", a.diagnostics);
+}
+
 fn cel_model(name: &str, guard: &str, set: &str, rules: &str) -> conform_proto::Analysis {
     let src = format!(
         r#"syntax = "proto3";

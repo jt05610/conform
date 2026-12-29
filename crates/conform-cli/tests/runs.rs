@@ -357,6 +357,9 @@ impl Replay<'_> {
                     Until::Due(which) => due(which).max(self.now),
                     Until::Before(which, ms) => due(which) - ms - a_while,
                     Until::After(which, ms) => due(which) - ms + a_while,
+                    Until::Guard { delay, at_equality } => {
+                        self.now + (delay - if at_equality { STEP } else { 0 }).max(0)
+                    }
                 };
                 if !matches!(edge.until, Some(Until::Due(_))) {
                     self.a_while /= 2;

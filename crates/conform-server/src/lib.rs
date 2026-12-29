@@ -133,8 +133,9 @@ fn prepare(engine: &mut Engine, folder: &Folder) -> Result<(), String> {
     let Some(head) = head.filter(|head| *head != ours) else {
         return Ok(());
     };
-    let other =
-        format!("the database has the steps of another model ({head}), and this one is {ours}");
+    let other = format!(
+        "the database has the transitions of another model ({head}), and this one is {ours}"
+    );
     let Some(migration) = &folder.migration else {
         return Err(format!(
             "{other}. Prove the change with `conform migrate` and serve the folder it writes."

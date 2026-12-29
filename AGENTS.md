@@ -13,10 +13,10 @@ Conform proves a model written in `.proto` files and runs it: `conform prove`, `
 | `proto/conform` | the options that a model uses, and the history service of the server |
 | `tools/celcheck` | Go: checks the types of the CEL in a model |
 | `crates/conform-proto` | reads a model into the net that every other part uses, and draws it |
-| `crates/conform-core` | the checker: which step is allowed, and what it does |
+| `crates/conform-core` | the checker: which transition is allowed, and what it does |
 | `crates/conform-verify` | the search, and the checks of the net's structure |
 | `crates/conform-lean` | writes the Lean proofs and runs Lean |
-| `crates/conform-engine` | takes steps with the checker, in Postgres |
+| `crates/conform-engine` | takes transitions with the checker, in Postgres |
 | `crates/conform-server` | `conform serve`: gRPC, messages, deadlines, calls to services |
 | `crates/conform-cli` | the commands |
 | `crates/conform-qc` | the laws, see below |
@@ -46,6 +46,6 @@ While you work, name only the targets you touch, such as `//crates/conform-engin
 - A law is a rule about the source that a test enforces: the log is never edited, and no unverified model runs. Both are
   in [crates/conform-qc](crates/conform-qc/src/lib.rs), and each has a test that breaks it. If a law can prevent a class of
   defect, add it together with the fix.
-- What a step means is decided in one place, `conform-core`. The search and the engine use it, and do not repeat it.
+- What a transition means is decided in one place, `conform-core`. The search and the engine use it, and do not repeat it.
 - A claim in the documents needs evidence. If a change adds or removes a guarantee, change
   [docs/ASSURANCE.md](docs/ASSURANCE.md) in the same commit.

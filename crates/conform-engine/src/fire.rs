@@ -458,7 +458,7 @@ fn fire_step(
             .iter()
             .find(|r| &r.name == arc_variable)
         {
-            Some(r) if !r.created => {}
+            Some(r) if !r.created && !r.whole_place => {}
             _ => {
                 return Err(EngineError::BadBinding(format!(
                     "arc variable `{arc_variable}` cannot be bound"
@@ -484,8 +484,26 @@ fn fire_step(
         let r = action.arc_variables.iter().find(|r| r.name == arc_variable);
         ir.types[r.expect("checked above").ty].name.clone()
     };
-    let wanted: BTreeSet<(String, String)> = req
-        .bindings
+    let mut selected = std::borrow::Cow::Borrowed(&req.bindings);
+    if action.arc_variables.iter().any(|r| r.whole_place) {
+        // All writers lock object rows or insert into object. Exclude both until commit so
+        // no concurrent firing can add a token between reading the marking and firing.
+        tx.batch_execute("LOCK TABLE object IN EXCLUSIVE MODE")?;
+        for r in action.arc_variables.iter().filter(|r| r.whole_place) {
+            let ty = &ir.types[r.ty];
+            let rows = tx.query(
+                "SELECT o.external_id FROM object_latest l JOIN object o ON o.id = l.id
+                WHERE l.type = $1 AND l.state = $2 ORDER BY l.id",
+                &[&ty.name, &ty.states[r.inputs[0]].name],
+            )?;
+            selected
+                .to_mut()
+                .insert(r.name.clone(), rows.iter().map(|row| row.get(0)).collect());
+        }
+        // The request alone cannot predict how large a whole-place firing will be.
+        crate::commands::check_event_size(model, action, &request, &selected)?;
+    }
+    let wanted: BTreeSet<(String, String)> = selected
         .iter()
         .flat_map(|(v, ids)| {
             ids.iter()
@@ -501,8 +519,7 @@ fn fire_step(
     }
     let wanted: Vec<(String, String)> = wanted.into_iter().collect();
     let found = store::lock_objects(tx, &wanted)?;
-    let resolved: BTreeMap<String, Vec<i64>> = req
-        .bindings
+    let resolved: BTreeMap<String, Vec<i64>> = selected
         .iter()
         .map(|(v, ids)| {
             let ty = ty_name(v);
@@ -636,7 +653,7 @@ fn fire_step(
     // The step that a message causes has only ids and numbers from it, so it fits as well.
     for (message, payload) in &emitted {
         check_size(
-            &format!("the message {message} that the step sends"),
+            &format!("the message {message} that the transition sends"),
             size(payload),
         )?;
     }

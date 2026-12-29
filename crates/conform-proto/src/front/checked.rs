@@ -236,6 +236,17 @@ impl<'a> Tr<'a> {
         self.ty(e).and_then(|t| t.get("primitive")) == Some(&"BOOL".into())
     }
 
+    fn is_time(&self, e: &Expr) -> bool {
+        self.ty(e).is_some_and(|t| {
+            t.get("wellKnown")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|kind| kind == "TIMESTAMP" || kind == "DURATION")
+                || self.message_type(e).is_some_and(|name| {
+                    name == "google.protobuf.Timestamp" || name == "google.protobuf.Duration"
+                })
+        })
+    }
+
     fn is_num(&self, e: &Expr) -> bool {
         self.is_int(e) || self.is_bool(e)
     }
@@ -298,6 +309,47 @@ impl<'a> Tr<'a> {
         let (reference, of) = match (self.own_id(l), self.own_id(r)) {
             (None, Some(of)) => (l, of),
             (Some(of), None) => (r, of),
+            (None, None) => {
+                // References can join two moved objects without taking the object they both name.
+                // CEL sees these fields as strings; the model's reference declarations give them
+                // the stronger type needed to decide whether equality is meaningful.
+                let (Some(left), Some(right)) = (self.reference_field(l), self.reference_field(r))
+                else {
+                    return None;
+                };
+                if left.2 != right.2 {
+                    self.d.push(Diagnostic::error(
+                        "cel_type",
+                        self.span,
+                        format!(
+                            "`{}.{}` refers to {}, and `{}.{}` refers to {}",
+                            left.0.name,
+                            left.1,
+                            self.scope.types[left.2].name,
+                            right.0.name,
+                            right.1,
+                            self.scope.types[right.2].name,
+                        ),
+                    ));
+                    return Some(None);
+                }
+                let side = |(arc, field, _): (&ArcVariableIr, &str, usize)| ExprIr {
+                    terms: vec![Term {
+                        negative: false,
+                        operand: Operand::Attr {
+                            arc_variable: arc.name.clone(),
+                            attribute: field.to_string(),
+                        },
+                    }],
+                };
+                return Some(Some(GuardIr {
+                    left: side(left),
+                    op,
+                    right: side(right),
+                    time: false,
+                    span: self.span,
+                }));
+            }
             _ => return None,
         };
         let s = reference.select_expr.as_ref()?;
@@ -328,8 +380,21 @@ impl<'a> Tr<'a> {
             right: side(Operand::Id {
                 arc_variable: of.name.clone(),
             }),
+            time: false,
             span: self.span,
         }))
+    }
+
+    /// A reference field on an object moved by the action, together with the kind it names.
+    fn reference_field(&self, e: &Expr) -> Option<(&'a ArcVariableIr, &'a str, usize)> {
+        let s = e.select_expr.as_ref()?;
+        let name = &s.operand.ident_expr.as_ref()?.name;
+        let arc = self.scope.arc_variables.iter().find(|r| &r.name == name)?;
+        let attr = self.scope.types[arc.ty]
+            .attrs
+            .iter()
+            .find(|a| a.name == s.field)?;
+        Some((arc, attr.name.as_str(), attr.reference?))
     }
 
     pub fn guard(&mut self, e: &Expr) -> Option<Option<GuardIr>> {
@@ -346,17 +411,17 @@ impl<'a> Tr<'a> {
             None if self.is_flag(e) => Some((e, true)),
             None => None,
         };
-        let (op, ls, rs, scale) = if let Some((x, v)) = flag {
+        let (op, ls, rs, scale, time) = if let Some((x, v)) = flag {
             let mut ls = vec![];
             if !self.sum(x, false, &mut ls) {
                 return Some(None);
             }
-            (CmpOp::Eq, ls, vec![(false, Sum::Bool(v))], 0)
+            (CmpOp::Eq, ls, vec![(false, Sum::Bool(v))], 0, false)
         } else {
             let c = e.call_expr.as_ref()?;
             let op = cmp_op(self.overload(e))?;
             let [l, r] = &c.args[..] else { return None };
-            if !self.is_num(l) || !self.is_num(r) {
+            if !((self.is_num(l) && self.is_num(r)) || (self.is_time(l) && self.is_time(r))) {
                 return None;
             }
             // CEL types an enum as an integer: `x.state == S` is a state check.
@@ -366,13 +431,14 @@ impl<'a> Tr<'a> {
             let Some((ls, rs, scale)) = self.compare(l, r) else {
                 return Some(None);
             };
-            (op, ls, rs, scale)
+            (op, ls, rs, scale, self.is_time(l) && self.is_time(r))
         };
         let (left, right) = (self.expr(ls, scale), self.expr(rs, scale));
         Some(left.zip(right).map(|(left, right)| GuardIr {
             left,
             op,
             right,
+            time,
             span: self.span,
         }))
     }
@@ -939,10 +1005,12 @@ fn cmp_op(id: &str) -> Option<CmpOp> {
     Some(match id {
         "equals" => CmpOp::Eq,
         "not_equals" => CmpOp::Ne,
-        "less_int64" => CmpOp::Lt,
-        "less_equals_int64" => CmpOp::Le,
-        "greater_int64" => CmpOp::Gt,
-        "greater_equals_int64" => CmpOp::Ge,
+        "less_int64" | "less_timestamp" | "less_duration" => CmpOp::Lt,
+        "less_equals_int64" | "less_equals_timestamp" | "less_equals_duration" => CmpOp::Le,
+        "greater_int64" | "greater_timestamp" | "greater_duration" => CmpOp::Gt,
+        "greater_equals_int64" | "greater_equals_timestamp" | "greater_equals_duration" => {
+            CmpOp::Ge
+        }
         _ => return None,
     })
 }

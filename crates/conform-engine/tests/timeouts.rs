@@ -120,6 +120,33 @@ fn direct_fire_of_timeout_action_is_refused() {
 }
 
 #[test]
+fn an_action_guard_reads_the_timestamp_and_duration_fields_at_the_supplied_firing_time() {
+    let guarded = TIMEOUT.replace(
+        "output: \"Order.PAID\"\n      set: { field: \"order.since\" to: \"event.time\" }",
+        "output: \"Order.PAID\"\n      guard: \"event.time > order.since + order.lead_time\"\n      set: { field: \"order.since\" to: \"event.time\" }",
+    );
+    assert_ne!(guarded, TIMEOUT);
+    let Some((mut e, _)) = fresh(&guarded) else {
+        return;
+    };
+    e.migrate().unwrap();
+    let mut place = req("Place", NO, json!({"lead_time": "10s"}));
+    place.occurred_at = Some("2020-01-01T00:00:00Z".into());
+    let id = e.fire(&place).unwrap().created["order"][0].clone();
+
+    let pay = |at: &str| {
+        let mut request = req("Pay", &[("order", id.as_str())], json!({"order_id": id}));
+        request.occurred_at = Some(at.into());
+        request
+    };
+    match e.fire(&pay("2020-01-01T00:00:10Z")).unwrap_err() {
+        EngineError::Rejected(v) => assert_eq!(v.kind, "guard_failed"),
+        other => panic!("expected the time guard to refuse equality, got {other:?}"),
+    }
+    e.fire(&pay("2020-01-01T00:00:10.001Z")).unwrap();
+}
+
+#[test]
 fn tick_before_deadline_does_nothing_and_tick_at_deadline_fires_and_emits() {
     let Some((mut e, mut c)) = fresh(TIMEOUT) else {
         return;

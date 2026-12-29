@@ -196,7 +196,7 @@ fn count(ir: &Ir, report: &mut Report) {
             report.counts.push(says);
         } else {
             report.warnings.push(format!(
-                "{says}, except for {}. Such a step changes only one of the two, or does not check that the objects belong together",
+                "{says}, except for {}. Such a transition changes only one of the two, or does not check that the objects belong together",
                 c.broken_by.join(" and ")
             ));
         }

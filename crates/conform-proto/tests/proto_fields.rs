@@ -256,13 +256,28 @@ fn an_arc_cannot_have_a_name_that_expressions_use() {
 }
 
 #[test]
-fn a_field_holds_the_id_of_one_object() {
-    for many in ["optional", "repeated"] {
-        let src = SRC.replace(
+fn an_existing_object_can_have_a_set_binding_but_not_an_optional_id() {
+    let field = |kind| {
+        SRC.replace(
             "message CloseRequest {\n  string",
-            &format!("message CloseRequest {{\n  {many} string"),
-        );
-        assert_ne!(src, SRC);
-        assert!(error_codes(&src).contains(&"bad_arc"), "{many}");
-    }
+            &format!("message CloseRequest {{\n  {kind} string"),
+        )
+    };
+    assert!(error_codes(&field("optional")).contains(&"bad_arc"));
+    let batch =
+        compile_model(&field("repeated")).unwrap_or_else(|a| panic!("{:#?}", a.diagnostics));
+    let arc = &batch
+        .ir
+        .actions
+        .iter()
+        .find(|a| a.activity == "Close")
+        .unwrap()
+        .arc_variables[0];
+    assert_eq!((arc.min, arc.max), (0, u32::MAX));
+    assert!(!arc.whole_place);
+    let created = SRC.replace(
+        "message AddResult {\n  string",
+        "message AddResult {\n  repeated string",
+    );
+    assert!(error_codes(&created).contains(&"bad_arc"));
 }

@@ -12,7 +12,7 @@ git clone https://github.com/jt05610/conform && cd conform/examples/pizzeria
 
 ## Level 1: Dinner
 
-Ann gets hungry and has pizza for dinner. Two states, two steps.
+Ann gets hungry and has pizza for dinner. Two states, two transitions.
 
 ![Level 1: Ann has pizza for dinner](levels/1/net.svg)
 
@@ -38,7 +38,7 @@ Wrote levels/1/dinner.conform
 
 ## Level 2: Order, wait, eat
 
-Now open dinner into ordering, waiting, and eating. The kitchen is still one step, `MakePizza`.
+Now open dinner into ordering, waiting, and eating. The kitchen is still one transition, `MakePizza`.
 
 ![Level 2: order, wait, eat](levels/2/net.svg)
 
@@ -66,7 +66,7 @@ New objects come from:
 Wrote levels/2/pizzeria.conform
 ```
 
-Each level is proved on its own. Conform does not check that opening a step into a detailed part does the same thing as the single step before it.
+Each level is proved on its own. Conform does not check that opening a transition into a detailed part does the same thing as the single transition before it.
 
 ## Level 3: The kitchen
 
@@ -135,7 +135,7 @@ It exits with status 1 and prints:
 ```text
 levels/3/pizzeria.proto is not proved.
 kitchen.proto:107:5: error[not_conserved]: rpc Bake puts `oven` into Baking and FREE at the same time
-    help: an object is in one place before the step and in one after it; two objects of one kind need names, as in "Oven.FREE(first)"
+    help: an object is in one place before firing and in one after it; two objects of one kind need names, as in "Oven.FREE(first)"
 ```
 
 Restore the file:
@@ -258,7 +258,7 @@ python3 state_machine.py net.dot
 ```
 
 ```text
-net: 38 places, 19 steps
+net: 38 places, 19 transitions
 state machine for 1 of each type: 102 states, 224 arrows
 state machine for 2 of each type: 3,182 states, 11,620 arrows
 state machine for 3 of each type: 51,503 states, 245,862 arrows
@@ -431,7 +431,7 @@ ERROR:
 baked pizza-1 in oven1
 ```
 
-List the recorded steps:
+List the recorded firings:
 
 ```sh
 grpcurl -plaintext 127.0.0.1:7400 conform.v1.History/Events | grep '"step"'
@@ -470,11 +470,11 @@ Stop both programs with Ctrl-C, and remove the database with `docker rm -f pizza
 
 | | Temporal | Conform |
 | --- | --- | --- |
-| Question | What does this pizza do next? | Is this step allowed, given every other pizza and oven? |
-| You write | a workflow: the steps of one pizza, in order | a model: the states, the steps and the rules of all objects |
+| Question | What does this pizza do next? | Is this transition allowed, given every other pizza and oven? |
+| You write | a workflow: the transitions of one pizza, in order | a model: the states, the transitions and the rules of all objects |
 | Checked | when it runs, and by your tests | by `conform prove`, before it runs |
 | Keeps | the progress of each workflow | the state and the history of each object |
-| Does the work | yes, in activities, with timers and retries | no, it records steps and calls your services |
+| Does the work | yes, in activities, with timers and retries | no, it records transitions and calls your services |
 
 Temporal can also limit an oven to one pizza on its own, with a worker that takes one activity at a time, or a workflow that hands out a lock. That rule is then in the code, and nothing proves that the code keeps it. With Conform it stays in the model.
 
@@ -485,8 +485,8 @@ Temporal can also limit an oven to one pizza on its own, with a worker that take
 class MakePizza:
     @workflow.run
     async def run(self, ids: dict[str, str]) -> None:
-        async def take(step: str, *names: str) -> None:
-            await workflow.execute_activity(record, args=[step, {name: ids[name] for name in names}],
+        async def take(transition: str, *names: str) -> None:
+            await workflow.execute_activity(record, args=[transition, {name: ids[name] for name in names}],
                                             start_to_close_timeout=timedelta(seconds=30))
 
         await take("Toss", "pizza_id", "ticket_id", "dough_id")
@@ -499,8 +499,8 @@ class MakePizza:
 
 The activity `record` calls Conform. Two things make the pair work:
 
-- **A refusal means "not yet".** `Bake` is refused while the oven is busy. The activity fails, and Temporal tries it again until the oven is free. No code hands out the oven. A step that can never happen would also be tried for ever, so give your own activities a limit.
-- **A retry does not repeat a step.** `record` gives each step an event id made from the id of the workflow run and the name of the step. If an answer gets lost and Temporal asks again, Conform gives the first answer.
+- **A refusal means "not yet".** `Bake` is refused while the oven is busy. The activity fails, and Temporal tries it again until the oven is free. No code hands out the oven. A transition that can never happen would also be tried for ever, so give your own activities a limit.
+- **A retry does not repeat a transition.** `record` gives each transition an event id made from the id of the workflow run and the name of the transition. If an answer gets lost and Temporal asks again, Conform gives the first answer.
 
 To try it, stop the programs above and start again with an empty database. You need the [Temporal CLI](https://docs.temporal.io/cli) and its Python package:
 

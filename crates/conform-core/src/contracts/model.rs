@@ -265,6 +265,8 @@ pub enum InputMode {
     #[default]
     All,
     Any,
+    /// Every token in one unary input place must participate.
+    WholePlace,
 }
 
 impl InputMode {
@@ -625,7 +627,7 @@ impl NormalizedModel {
                                 ),
                             )
                             .with_hint(
-                                "each object is in exactly one token before the step and after it",
+                                "each object is in exactly one token before firing and after it",
                             ),
                         );
                     }
@@ -644,6 +646,15 @@ impl NormalizedModel {
                             "arc variable {:?} of {:?} preserves state, so it must consume an existing object and have no output arc",
                             r.name, t.id
                         ),
+                    ));
+                }
+                if r.input == InputMode::WholePlace
+                    && (t.input_places(&r.name).count() != 1 || r.min != 1 || r.max != u32::MAX)
+                {
+                    d.push(Diagnostic::new(
+                        "bad_arc",
+                        format!("{at}/arc_variables"),
+                        "All requires one variable input arc",
                     ));
                 }
                 if r.input == InputMode::Any && t.input_places(&r.name).count() < 2 {
@@ -810,6 +821,31 @@ impl NormalizedModel {
         let one = |t: &TransitionDecl, v: &str| {
             t.arc_variable(v).is_some_and(|r| (r.min, r.max) == (1, 1))
         };
+        let simple_reference = |t: &TransitionDecl, e: &Expr| {
+            let [Term {
+                negative: false,
+                operand:
+                    Operand::Attr {
+                        arc_variable,
+                        attribute,
+                    },
+            }] = &e.terms[..]
+            else {
+                return false;
+            };
+            refers(t, arc_variable, attribute)
+                && one(t, arc_variable)
+                && !t.is_created(arc_variable)
+        };
+        let uses_reference = |t: &TransitionDecl, e: &Expr| {
+            e.terms.iter().any(|term| match &term.operand {
+                Operand::Attr {
+                    arc_variable,
+                    attribute,
+                } => refers(t, arc_variable, attribute),
+                _ => false,
+            })
+        };
         for (ti, t) in self.transitions.iter().enumerate() {
             let at = format!("/transitions/{ti}");
             let mut pnames = BTreeSet::new();
@@ -852,6 +888,22 @@ impl NormalizedModel {
                             "bad_guard",
                             format!("{at}/guards/{gi}"),
                             format!("guard of {:?}: an id is only compared with a reference, by == or !=", t.id),
+                        );
+                    }
+                    continue;
+                }
+                if uses_reference(t, &g.left) || uses_reference(t, &g.right) {
+                    if !(simple_reference(t, &g.left)
+                        && simple_reference(t, &g.right)
+                        && matches!(g.op, CmpOp::Eq | CmpOp::Ne))
+                    {
+                        err(
+                            "bad_guard",
+                            format!("{at}/guards/{gi}"),
+                            format!(
+                                "guard of {:?}: references are compared only with another reference, by == or !=",
+                                t.id
+                            ),
                         );
                     }
                     continue;

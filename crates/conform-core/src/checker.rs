@@ -274,12 +274,17 @@ impl EvalCtx<'_> {
             return None;
         };
         let id = self.bindings?.get(arc_variable)?.iter().next()?;
-        self.state
-            .objects
-            .get(id)?
+        let rec = self.state.objects.get(id)?;
+        let decl = self
+            .model
+            .object_type(&rec.object_type)?
             .attributes
-            .get(attribute)?
-            .as_str()
+            .iter()
+            .find(|a| a.name == *attribute)?;
+        if !decl.reference {
+            return None;
+        }
+        rec.attributes.get(attribute)?.as_str()
     }
     fn read(&self, rec: &ObjectRecord, attribute: &str) -> Result<Num, Violation> {
         let decl = self
@@ -459,13 +464,28 @@ impl<'m> Checker<'m> {
         if declared != given {
             return Err(net(
                 "binding_names",
-                "the objects named are not those that the step takes",
+                "the objects named are not those that the transition takes",
             )
             .expect(json!(declared))
             .observe(json!(given)));
         }
         for r in &t.arc_variables {
             let n = bindings[&r.name].len() as u64;
+            if r.input == InputMode::WholePlace {
+                let place = t.input_places(&r.name).next().expect("validated model");
+                let held = state.marking.get(place);
+                if held.map_or(0, Tokens::len) != n as usize
+                    || !held
+                        .into_iter()
+                        .flatten()
+                        .all(|id| bindings[&r.name].contains(id))
+                {
+                    return Err(net(
+                        "incomplete_binding",
+                        format!("{} must bind every token in {place}", r.name),
+                    ));
+                }
+            }
             if n < u64::from(r.min) || n > u64::from(r.max) {
                 return Err(net(
                     "binding_multiplicity",
@@ -675,6 +695,19 @@ impl<'m> Checker<'m> {
         data: &BTreeMap<String, Value>,
         e: &Expr,
     ) -> Result<i128, Violation> {
+        self.eval_at(state, transition_id, bindings, data, None, e)
+    }
+
+    /// Evaluate an expression with the event time of a prospective firing, in RFC 3339 form.
+    pub fn eval_at(
+        &self,
+        state: &ExecutionState,
+        transition_id: &str,
+        bindings: &Bindings,
+        data: &BTreeMap<String, Value>,
+        time: Option<&str>,
+        e: &Expr,
+    ) -> Result<i128, Violation> {
         let t = self.transition(transition_id)?;
         let ctx = EvalCtx {
             state,
@@ -682,7 +715,7 @@ impl<'m> Checker<'m> {
             bindings: Some(bindings),
             params: self.params(t, data)?,
             own: None,
-            time: None,
+            time,
             names: self.names,
         };
         Ok(ctx.eval(e)?.value)
@@ -771,18 +804,23 @@ impl<'m> Checker<'m> {
             names: self.names,
         };
         for g in &t.guards {
-            let (ok, l, r) = match g.right.id_of() {
-                Some(v) => {
-                    let (held, id) = (ctx.reference(&g.left), ctx.id(v));
-                    let same = held.is_some() && held == id.as_deref();
-                    let text = |x: Option<&str>| x.unwrap_or("nothing").to_owned();
-                    let sides = (text(held), text(id.as_deref()));
-                    (same == (g.op == CmpOp::Eq), sides.0, sides.1)
-                }
-                None => {
-                    let (ok, l, r) = ctx.holds(&g.left, g.op, &g.right)?;
-                    (ok, l.render(), r.render())
-                }
+            let (ok, l, r) = if let Some(v) = g.right.id_of() {
+                let (held, id) = (ctx.reference(&g.left), ctx.id(v));
+                let same = held.is_some() && held == id.as_deref();
+                let text = |x: Option<&str>| x.unwrap_or("nothing").to_owned();
+                (same == (g.op == CmpOp::Eq), text(held), text(id.as_deref()))
+            } else if let (Some(left), Some(right)) =
+                (ctx.reference(&g.left), ctx.reference(&g.right))
+            {
+                // Model validation permits only equality and inequality on references.
+                (
+                    (left == right) == (g.op == CmpOp::Eq),
+                    left.to_owned(),
+                    right.to_owned(),
+                )
+            } else {
+                let (ok, l, r) = ctx.holds(&g.left, g.op, &g.right)?;
+                (ok, l.render(), r.render())
             };
             if !ok {
                 return Err(net(
@@ -807,8 +845,7 @@ impl<'m> Checker<'m> {
         }
         let overflow = || net("arithmetic_overflow", "numeric overflow".to_string());
         for u in &t.updates {
-            // No guard or invariant reads a time, so whether the firing is enabled does not depend on
-            // it: `check_enabled`, which has no firing time, leaves such updates out.
+            // `check_enabled`, which has no firing time, cannot plan updates that read it.
             if time.is_none()
                 && u.value
                     .terms

@@ -1,6 +1,6 @@
 //! Graphviz rendering of the resolved net. An arrow that breaks a check of the model is red and names the error.
 
-use crate::ir::{ArcVariableIr, Ir, ModuleKind};
+use crate::ir::{ActionIr, ArcVariableIr, Ir, ModuleKind};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -13,6 +13,61 @@ fn quoted(s: &str) -> String {
     )
 }
 
+const MAX_INPUT_VARIANTS: usize = 64;
+
+struct InputVariants {
+    /// Outer None means the arc is not a scalar choice; Some(None) is the optional empty choice;
+    /// Some(Some(state)) selects one input state.
+    choices: Vec<Vec<Option<Option<usize>>>>,
+    compact: bool,
+    mixed: bool,
+}
+
+fn input_variants(action: &ActionIr) -> InputVariants {
+    let mut choices = vec![vec![None; action.arc_variables.len()]];
+    let mut compact = false;
+    for (ri, arc) in action.arc_variables.iter().enumerate() {
+        if arc.inputs.len() < 2 || arc.max > 1 {
+            continue;
+        }
+        let mut states: Vec<Option<usize>> = arc.inputs.iter().copied().map(Some).collect();
+        if arc.min == 0 {
+            states.push(None);
+        }
+        if choices.len().saturating_mul(states.len()) > MAX_INPUT_VARIANTS {
+            compact = true;
+            choices = vec![vec![None; action.arc_variables.len()]];
+            break;
+        }
+        choices = choices
+            .into_iter()
+            .flat_map(|prior| {
+                states.iter().map(move |state| {
+                    let mut choice = prior.clone();
+                    choice[ri] = Some(*state);
+                    choice
+                })
+            })
+            .collect();
+    }
+    InputVariants {
+        choices,
+        compact,
+        mixed: action
+            .arc_variables
+            .iter()
+            .any(|arc| arc.inputs.len() > 1 && arc.max > 1),
+    }
+}
+
+fn action_node(action: usize, variant: usize, variants: usize) -> String {
+    if variants == 1 {
+        format!("a{action}")
+    } else {
+        format!("a{action}_v{variant}")
+    }
+}
+
 pub fn to_dot(ir: &Ir) -> String {
     const COLORS: [&str; 6] = [
         "#1f5fbf", "#a13232", "#23733c", "#80539b", "#946000", "#006d75",
@@ -21,7 +76,7 @@ pub fn to_dot(ir: &Ir) -> String {
     let mut out = String::from("digraph conform {\n  rankdir=TB;\n  node [fontname=Helvetica];\n");
     let place = |t: usize, s: usize| format!("p{t}_{s}");
     let unused = |t: usize| format!("n{t}");
-    let action = |a: usize| format!("a{a}");
+    let variants: Vec<_> = ir.actions.iter().map(input_variants).collect();
     let shared = |p: usize| format!("v{p}");
     // An object in a shared place is drawn there once, together with the others.
     let alone = |t: usize, s: usize| ir.types[t].states[s].place.is_none();
@@ -105,13 +160,21 @@ pub fn to_dot(ir: &Ir) -> String {
             if ir.actions[a].spontaneous {
                 label.push_str("\nby itself");
             }
-            writeln!(
-                out,
-                "  {} [shape=box, style=filled, fillcolor=\"#222222\", fontcolor=white, label={}];",
-                quoted(&action(a)),
-                quoted(&label)
-            )
-            .unwrap();
+            if variants[a].compact {
+                label.push_str("\nXOR input alternatives summarized");
+            }
+            if variants[a].mixed {
+                label.push_str("\nmay mix input states");
+            }
+            for vi in 0..variants[a].choices.len() {
+                writeln!(
+                    out,
+                    "  {} [shape=box, style=filled, fillcolor=\"#222222\", fontcolor=white, label={}];",
+                    quoted(&action_node(a, vi, variants[a].choices.len())),
+                    quoted(&label)
+                )
+                .unwrap();
+            }
         }
     };
     if clustered {
@@ -135,60 +198,69 @@ pub fn to_dot(ir: &Ir) -> String {
         &(0..ir.actions.len()).collect::<Vec<_>>(),
     );
     for (a, step) in ir.actions.iter().enumerate() {
-        for arc in &step.arc_variables {
-            let ty = &ir.types[arc.ty];
-            let count = match (arc.min, arc.max) {
-                (1, 1) => String::new(),
-                (min, max) if min == max => min.to_string(),
-                (min, max) => format!("{min}..{max}"),
-            };
-            let alternative = if arc.inputs.len() > 1 { "one of" } else { "" };
-            let input_label = [alternative, &count]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let mut edge = |from: &str, to: &str, label: &str, error: Option<&str>| {
-                write!(
-                    out,
-                    "  {} -> {} [color=\"{}\"",
-                    quoted(from),
-                    quoted(to),
-                    error.map_or(COLORS[arc.ty % COLORS.len()], |_| ERROR)
-                )
-                .unwrap();
-                if error.is_some() {
-                    write!(out, ", fontcolor=\"{ERROR}\", penwidth=3").unwrap();
+        for (vi, choice) in variants[a].choices.iter().enumerate() {
+            let node = action_node(a, vi, variants[a].choices.len());
+            for (ri, arc) in step.arc_variables.iter().enumerate() {
+                let ty = &ir.types[arc.ty];
+                let count = match (arc.min, arc.max) {
+                    (1, 1) => String::new(),
+                    _ if arc.whole_place => "All".into(),
+                    (0, u32::MAX) => "0..*".into(),
+                    (min, max) if min == max => min.to_string(),
+                    (min, max) => format!("{min}..{max}"),
+                };
+                let count = if arc.inputs.len() > 1 && arc.max > 1 {
+                    format!("{count} total across input states")
+                } else {
+                    count
+                };
+                let mut edge = |from: &str, to: &str, label: &str, error: Option<&str>| {
+                    write!(
+                        out,
+                        "  {} -> {} [color=\"{}\"",
+                        quoted(from),
+                        quoted(to),
+                        error.map_or(COLORS[arc.ty % COLORS.len()], |_| ERROR)
+                    )
+                    .unwrap();
+                    if error.is_some() {
+                        write!(out, ", fontcolor=\"{ERROR}\", penwidth=3").unwrap();
+                    }
+                    let label = [label, error.unwrap_or_default()];
+                    let label = label.iter().filter(|s| !s.is_empty());
+                    let label = label.copied().collect::<Vec<_>>().join("\n");
+                    if !label.is_empty() {
+                        write!(out, ", label={}", quoted(&label)).unwrap();
+                    }
+                    out.push_str("];\n");
+                };
+                if arc.created {
+                    edge(&unused(arc.ty), &node, &count, None);
                 }
-                let label = [label, error.unwrap_or_default()];
-                let label = label.iter().filter(|s| !s.is_empty());
-                let label = label.copied().collect::<Vec<_>>().join("\n");
-                if !label.is_empty() {
-                    write!(out, ", label={}", quoted(&label)).unwrap();
+                let input_states = match choice[ri] {
+                    Some(Some(s)) => vec![s],
+                    Some(None) => vec![],
+                    None => arc.inputs.clone(),
+                };
+                for s in input_states.into_iter().filter(|s| alone(arc.ty, *s)) {
+                    let error = arc.leaves_terminal(ty, s).then_some("leaves_terminal");
+                    edge(&place(arc.ty, s), &node, &count, error);
+                    if arc.preserves() {
+                        edge(&node, &place(arc.ty, s), &count, None);
+                    }
                 }
-                out.push_str("];\n");
-            };
-            if arc.created {
-                edge(&unused(arc.ty), &action(a), &count, None);
-            }
-            for &s in arc.inputs.iter().filter(|s| alone(arc.ty, **s)) {
-                let error = arc.leaves_terminal(ty, s).then_some("leaves_terminal");
-                edge(&place(arc.ty, s), &action(a), &input_label, error);
-                if arc.preserves() {
-                    edge(&action(a), &place(arc.ty, s), &input_label, None);
+                if let Some(s) = arc.output.filter(|s| alone(arc.ty, *s)) {
+                    let error = arc.created_at_an_end(ty).then_some("created_at_an_end");
+                    edge(&node, &place(arc.ty, s), &count, error);
                 }
             }
-            if let Some(s) = arc.output.filter(|s| alone(arc.ty, *s)) {
-                let error = arc.created_at_an_end(ty).then_some("created_at_an_end");
-                edge(&action(a), &place(arc.ty, s), &count, error);
+            for arc in &step.vectors {
+                let (from, to) = match arc.input {
+                    true => (shared(arc.place), node.clone()),
+                    false => (node.clone(), shared(arc.place)),
+                };
+                writeln!(out, "  {} -> {};", quoted(&from), quoted(&to)).unwrap();
             }
-        }
-        for arc in &step.vectors {
-            let (from, to) = match arc.input {
-                true => (shared(arc.place), action(a)),
-                false => (action(a), shared(arc.place)),
-            };
-            writeln!(out, "  {} -> {};", quoted(&from), quoted(&to)).unwrap();
         }
     }
     for (i, channel) in ir.channels.iter().enumerate() {
@@ -202,13 +274,15 @@ pub fn to_dot(ir: &Ir) -> String {
         .unwrap();
         for (a, step) in ir.actions.iter().enumerate() {
             if step.emits.iter().any(|e| e.message == channel.message) {
-                writeln!(
-                    out,
-                    "  {} -> {} [style=dashed];",
-                    quoted(&action(a)),
-                    quoted(&message)
-                )
-                .unwrap();
+                for vi in 0..variants[a].choices.len() {
+                    writeln!(
+                        out,
+                        "  {} -> {} [style=dashed];",
+                        quoted(&action_node(a, vi, variants[a].choices.len())),
+                        quoted(&message)
+                    )
+                    .unwrap();
+                }
             }
         }
         for receiver in &channel.receivers {
@@ -217,13 +291,19 @@ pub fn to_dot(ir: &Ir) -> String {
             } else {
                 ""
             };
-            writeln!(
-                out,
-                "  {} -> {} [style=dashed{label}];",
-                quoted(&message),
-                quoted(&action(receiver.to))
-            )
-            .unwrap();
+            for vi in 0..variants[receiver.to].choices.len() {
+                writeln!(
+                    out,
+                    "  {} -> {} [style=dashed{label}];",
+                    quoted(&message),
+                    quoted(&action_node(
+                        receiver.to,
+                        vi,
+                        variants[receiver.to].choices.len()
+                    ))
+                )
+                .unwrap();
+            }
         }
     }
     out.push_str("}\n");

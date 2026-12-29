@@ -517,6 +517,7 @@ message Item {
   enum State { UNSPECIFIED = 0; RAW = 1; DONE = 2 [(conform.state).terminal = true]; }
   State state = 1;
 }
+
 service B {
   rpc MakePair(Empty) returns (Pair) { option (conform.method).action = { output: ["Item.RAW(a)", "Item.RAW(b)"] }; }
   rpc FinishPair(Pair) returns (Empty) { option (conform.method).action = {
@@ -530,7 +531,50 @@ message Pair { string a_id = 1; string b_id = 2; }
     let ir = ir_of(&[("batch.proto", src)]);
     let b = find_counterexample(&ir, &SearchLimits::default(), &["B.FinishPair".into()])
         .unwrap()
-        .expect("expected 2-step counterexample");
+        .expect("expected 2-transition counterexample");
     assert_eq!(b.steps.len(), 2, "{b:?}");
     assert!(b.shortest, "{b:?}");
+}
+
+#[test]
+fn search_handles_steps_joined_by_equal_reference_fields() {
+    let src = r#"syntax = "proto3";
+package refs;
+import "conform/options.proto";
+message Left {
+  enum State { UNSPECIFIED = 0; OPEN = 1; DONE = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+  string resource_id = 2 [(conform.field).reference = "Resource"];
+}
+message Right {
+  enum State { UNSPECIFIED = 0; OPEN = 1; DONE = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+  string resource_id = 2 [(conform.field).reference = "Resource"];
+}
+message Resource {
+  enum State { UNSPECIFIED = 0; OPEN = 1 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+service C {
+  rpc Make(MakeRequest) returns (MakeResponse) { option (conform.method).action = {
+    output: ["Left.OPEN(left)", "Right.OPEN(right)"]
+    set: { field: "left.resource_id" to: "request.resource_id" }
+    set: { field: "right.resource_id" to: "request.resource_id" }
+  }; }
+  rpc Join(JoinRequest) returns (Empty) { option (conform.method).action = {
+    input: ["Left.OPEN(left)", "Right.OPEN(right)"]
+    output: ["Left.DONE(left)", "Right.DONE(right)"]
+    guard: "left.resource_id == right.resource_id"
+  }; }
+}
+message MakeRequest { string resource_id = 1 [(conform.field).reference = "Resource"]; }
+message MakeResponse { string left_id = 1; string right_id = 2; }
+message JoinRequest { string left_id = 1; string right_id = 2; }
+message Empty {}
+"#;
+    let ir = ir_of(&[("refs.proto", src)]);
+    let found = search(&ir, &SearchLimits::default()).unwrap();
+    assert!(found.complete, "{found:?}");
+    assert!(found.broken.is_none(), "{found:?}");
+    assert!(found.never_taken.is_empty(), "{found:?}");
 }

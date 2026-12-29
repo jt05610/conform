@@ -121,6 +121,53 @@ fn a_channel_copies_the_fields_of_the_same_name() {
 }
 
 #[test]
+fn fan_out_gives_each_receiver_an_independent_channel() {
+    let new = ir(&[
+        (
+            "to: \"table.Table.Serve\"",
+            "to: [\"table.Table.Serve\", \"kitchen.Kitchen.Bake\"]\n  fan_out: true",
+        ),
+        (
+            "  leave_by: \"event.time + duration('1h')\"\n  on_leave_by: \"table.Table.Forget\"\n",
+            "",
+        ),
+    ]);
+    assert_eq!(new.channels.len(), 2);
+    let to: Vec<&str> = new
+        .channels
+        .iter()
+        .map(|c| new.actions[c.receivers[0].to].name.as_str())
+        .collect();
+    assert_eq!(to, ["Table.Serve", "Kitchen.Bake"]);
+}
+
+#[test]
+fn fan_out_rejects_deadlines_and_empty_receiver_lists() {
+    let deadline = errors(&[(
+        "to: \"table.Table.Serve\"",
+        "to: [\"table.Table.Serve\"]\n  fan_out: true",
+    )]);
+    assert!(
+        deadline.iter().any(|(code, message)| {
+            *code == "bad_option"
+                && message.contains("fan-out channel")
+                && message.contains("leave_by")
+        }),
+        "{deadline:?}"
+    );
+
+    let empty = errors(&[("to: \"table.Table.Serve\"", "fan_out: true")]);
+    assert!(
+        empty.iter().any(|(code, message)| {
+            *code == "bad_option"
+                && message.contains("fan-out channel")
+                && message.contains("no receiver")
+        }),
+        "{empty:?}"
+    );
+}
+
+#[test]
 fn a_rule_is_proved_and_refuses_nothing() {
     let new = ir(&[]);
     assert!(new.invariants.is_empty(), "{:?}", new.invariants);

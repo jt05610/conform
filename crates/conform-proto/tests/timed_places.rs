@@ -44,6 +44,22 @@ fn a_place_has_the_deadline_of_one_of_its_objects() {
 }
 
 #[test]
+fn an_action_guard_can_compare_a_timestamp_with_a_duration_offset() {
+    let guard = "pizza.since + duration('8m') > event.time";
+    let (ds, cel) = sources(&[(
+        "guard: \"pizza.stretched < 3\"",
+        &format!("guard: \"{guard}\""),
+    )]);
+    let c = front::compile(&ds, &cel).unwrap_or_else(|a| panic!("{:#?}", a.diagnostics));
+    let bake =
+        c.ir.actions
+            .iter()
+            .find(|a| a.name == "Kitchen.Bake")
+            .unwrap();
+    assert_eq!(bake.guards.len(), 1);
+}
+
+#[test]
 fn a_step_takes_from_one_of_several_states() {
     let ir = compile().ir;
     let step = |name: &str| {

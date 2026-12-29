@@ -21,6 +21,7 @@ message Job {
   State state = 1;
   int64 cost = 2;
   string label = 3;
+  string owner_id = 6 [(conform.field).reference = "bad.Worker"];
   uint64 count = 4;
   google.protobuf.Timestamp placed_at = 5;
 }
@@ -33,6 +34,7 @@ message Worker {
   State state = 1;
   int64 load = 2;
   google.protobuf.Duration lead = 3;
+  string job_id = 4 [(conform.field).reference = "bad.Job"];
 }
 
 message Sent {
@@ -63,6 +65,7 @@ service Bad {
       guard: "job.cost > 0 &&\n  job.cost % 2 == 0"
       guard: "job.state == Worker.State.IDLE"
       guard: "job == job"
+      guard: "job.owner_id == worker.job_id"
       set: { field: "job.cost" to: "job.cost > 0" }
       set: { field: "job.placed_at" to: "job.cost" }
       set: { field: "worker.lead" to: "duration(\"1d\")" }

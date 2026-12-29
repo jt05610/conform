@@ -335,3 +335,59 @@ service Pairs {
     let text = text(&mut e, "pairs.Pairs/Add", pair("c", "a"));
     assert!(text.contains("there is a End a already"), "{text}");
 }
+
+#[test]
+fn variable_arcs_select_a_set_or_the_entire_place() {
+    let model = r#"syntax = "proto3";
+package jobs;
+import "conform/options.proto";
+message Job {
+  enum State { UNSPECIFIED = 0; READY = 1; DONE = 2 [(conform.state).terminal = true]; }
+  State state = 1;
+}
+service Jobs {
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (conform.method).action = { output: "Job.READY" };
+  }
+  rpc Finish(FinishRequest) returns (FinishResponse) {
+    option (conform.method).action = { input: "Job.READY" output: "Job.DONE" };
+  }
+  rpc Drain(DrainRequest) returns (DrainResponse) {
+    option (conform.method).action = { input: "Job.READY" all: "job" output: "Job.DONE" };
+  }
+}
+message AddRequest { string job_id = 1; }
+message AddResponse {}
+message FinishRequest { repeated string job_id = 1; }
+message FinishResponse {}
+message DrainRequest {}
+message DrainResponse {}
+"#;
+    let Some((mut e, mut db)) = fresh(model) else {
+        return;
+    };
+    e.migrate().unwrap();
+    for id in ["a", "b", "c", "d"] {
+        ok(&mut e, "jobs.Jobs/Add", json!({"job_id":id}));
+    }
+    let finish = "jobs.Jobs/Finish";
+    ok(&mut e, finish, json!({"job_id":[]}));
+    assert!(text(&mut e, finish, json!({"job_id":["a","a"]})).contains("twice"));
+    ok(&mut e, finish, json!({"job_id":["a","c"]}));
+    let remaining = |db: &mut postgres::Client| {
+        db.query_one(
+            "SELECT count(*) FROM object_latest WHERE state = 'ready'",
+            &[],
+        )
+        .unwrap()
+        .get::<_, i64>(0)
+    };
+    assert_eq!(remaining(&mut db), 2);
+    let uuid = Uuid::new_v4();
+    let drain = "jobs.Jobs/Drain";
+    call(&mut e, drain, uuid, json!({})).unwrap();
+    assert_eq!(remaining(&mut db), 0);
+    assert!(call(&mut e, drain, uuid, json!({})).unwrap().0.deduplicated);
+    assert!(call(&mut e, drain, Uuid::new_v4(), json!({})).is_err());
+    assert!(e.replay().unwrap().ok());
+}

@@ -245,8 +245,7 @@ pub struct AttrIr {
 }
 
 /// A `google.protobuf.Timestamp` or `Duration` field, an attribute of an object or a parameter of an
-/// action. The net counts it in whole milliseconds; the verifier does not model time, so it never
-/// sees these (as it never sees text fields).
+/// action. Guards and deadlines use whole milliseconds.
 #[derive(Clone, Debug)]
 pub struct TimeIr {
     pub name: String,
@@ -268,6 +267,8 @@ pub struct GuardIr {
     pub left: Expr,
     pub op: CmpOp,
     pub right: Expr,
+    /// Only time comparisons have duration constants scaled by the search clock.
+    pub time: bool,
     pub span: Span,
 }
 
@@ -334,6 +335,7 @@ pub struct RelationIr {
 
 #[derive(Clone, Debug)]
 pub struct ArcVariableIr {
+    pub whole_place: bool,
     pub name: String,
     pub field: String,
     pub ty: usize,

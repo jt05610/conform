@@ -73,7 +73,7 @@ fn a_composite_is_proved_part_by_part_and_its_messages_arrive() {
     let r = conform(&dir.0, "prove app.proto");
     assert_eq!(r.code, 0, "{r:?}");
     assert!(r.out.contains("message in flight in each channel"), "{r:?}");
-    assert_eq!(r.err, "", "every step is taken");
+    assert_eq!(r.err, "", "every transition is taken");
     let folder = dir.0.join("app.conform");
     load(&folder).unwrap();
     needs_every_theorem(&folder);
@@ -610,7 +610,7 @@ fn a_state_without_a_run_to_an_end_is_not_proved() {
             "burst.proto",
             2,
             vec![
-                "from state X.x14 an object was seen to get to an end only when a step was faster than a deadline",
+                "from state X.x14 an object was seen to get to an end only when a transition was faster than a deadline",
                 "before the deadline of Y.y1, which comes a moment later",
             ],
         ),
@@ -618,7 +618,7 @@ fn a_state_without_a_run_to_an_end_is_not_proved() {
             "burst_called.proto",
             2,
             vec![
-                "from state X.x2 an object was seen to get to an end only when a step was faster than a deadline",
+                "from state X.x2 an object was seen to get to an end only when a transition was faster than a deadline",
                 "it needs Steps.Win before the deadline of Y.y1, which comes a moment later",
             ],
         ),
@@ -630,7 +630,7 @@ fn a_state_without_a_run_to_an_end_is_not_proved() {
             "turns",
             2,
             vec![
-                "from state Bill.b2 an object was seen to get to an end only when messages and the steps that Conform takes by itself did not take turns",
+                "from state Bill.b2 an object was seen to get to an end only when messages and the transitions that Conform takes by itself did not take turns",
                 "at a moment when it is the turn of Bills.Stop",
             ],
         ),
@@ -646,7 +646,7 @@ fn a_state_without_a_run_to_an_end_is_not_proved() {
         (
             "pairs_stuck.proto",
             1,
-            vec!["from state T.d no object gets to an end: no steps lead from there"],
+            vec!["from state T.d no object gets to an end: no transitions lead from there"],
         ),
         ("pairs.proto", 0, vec![]),
         ("pairs_and_others.proto", 0, vec![]),
@@ -708,7 +708,7 @@ fn a_state_that_no_run_gets_to_is_named() {
     assert_eq!(r.code, 2, "{r:?}");
     assert!(
         r.err
-            .contains("no steps lead from state T.b to a terminal state"),
+            .contains("no transitions lead from state T.b to a terminal state"),
         "{r:?}"
     );
 }
@@ -736,7 +736,10 @@ fn a_place_with_two_objects_is_proved() {
     let r = conform(&dir.0, "prove kitchen.proto");
     assert_eq!(r.code, 0, "{r:?}");
     assert!(r.out.contains("kitchen.proto is proved."), "{r:?}");
-    assert_eq!(r.err, "", "every step is taken and every state reached");
+    assert_eq!(
+        r.err, "",
+        "every transition is taken and every state reached"
+    );
     let folder = dir.0.join("kitchen.conform");
     load(&folder).unwrap();
     needs_every_theorem(&folder);
@@ -762,7 +765,10 @@ fn a_place_with_a_deadline_is_proved() {
     let dir = kitchen_in("timed_kitchen", "prove-timed-kitchen", &[]);
     let r = conform(&dir.0, "prove kitchen.proto");
     assert_eq!(r.code, 0, "{r:?}");
-    assert_eq!(r.err, "", "every step is taken and every state reached");
+    assert_eq!(
+        r.err, "",
+        "every transition is taken and every state reached"
+    );
     needs_every_theorem(&dir.0.join("kitchen.conform"));
 }
 

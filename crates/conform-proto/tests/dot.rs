@@ -29,6 +29,44 @@ fn attr<'a>(a: &'a Attrs, k: &str) -> &'a str {
     a.get(k).map_or("", String::as_str)
 }
 
+fn action_node(action: usize, variant: usize, count: usize) -> String {
+    if count == 1 {
+        format!("a{action}")
+    } else {
+        format!("a{action}_v{variant}")
+    }
+}
+
+fn variants(action: &conform_proto::ir::ActionIr) -> (Vec<Vec<Option<Option<usize>>>>, bool) {
+    let mut choices = vec![vec![None; action.arc_variables.len()]];
+    let mut compact = false;
+    for (ri, arc) in action.arc_variables.iter().enumerate() {
+        if arc.inputs.len() < 2 || arc.max > 1 {
+            continue;
+        }
+        let mut states: Vec<Option<usize>> = arc.inputs.iter().copied().map(Some).collect();
+        if arc.min == 0 {
+            states.push(None);
+        }
+        if choices.len().saturating_mul(states.len()) > 64 {
+            compact = true;
+            choices = vec![vec![None; action.arc_variables.len()]];
+            break;
+        }
+        choices = choices
+            .into_iter()
+            .flat_map(|prior| {
+                states.iter().map(move |state| {
+                    let mut choice = prior.clone();
+                    choice[ri] = Some(*state);
+                    choice
+                })
+            })
+            .collect();
+    }
+    (choices, compact)
+}
+
 fn check(ir: &Ir) {
     let dot = to_dot(ir);
     assert_eq!(dot, to_dot(ir));
@@ -162,10 +200,7 @@ fn check(ir: &Ir) {
         expected_nodes += 1;
     }
     for (i, action) in ir.actions.iter().enumerate() {
-        let (a, c) = &nodes[&format!("a{i}")];
-        assert_eq!(*c, owner_action(i));
-        assert_eq!(attr(a, "shape"), "box");
-        assert_eq!(attr(a, "style"), "filled");
+        let (variants, compact) = variants(action);
         let deadline = ir
             .types
             .iter()
@@ -178,8 +213,24 @@ fn check(ir: &Ir) {
         if action.spontaneous {
             label.push_str("\\nby itself");
         }
-        assert_eq!(attr(a, "label"), label);
-        expected_nodes += 1;
+        if compact {
+            label.push_str("\\nXOR input alternatives summarized");
+        }
+        if action
+            .arc_variables
+            .iter()
+            .any(|arc| arc.inputs.len() > 1 && arc.max > 1)
+        {
+            label.push_str("\\nmay mix input states");
+        }
+        for (vi, _) in variants.iter().enumerate() {
+            let (a, c) = &nodes[&action_node(i, vi, variants.len())];
+            assert_eq!(*c, owner_action(i));
+            assert_eq!(attr(a, "shape"), "box");
+            assert_eq!(attr(a, "style"), "filled");
+            assert_eq!(attr(a, "label"), label);
+            expected_nodes += 1;
+        }
     }
     for (i, channel) in ir.channels.iter().enumerate() {
         let (a, c) = &nodes[&format!("m{i}")];
@@ -192,96 +243,123 @@ fn check(ir: &Ir) {
     assert_eq!(nodes.len(), expected_nodes, "{dot}");
     let mut expected = Vec::new();
     for (i, action) in ir.actions.iter().enumerate() {
-        for arc in &action.arc_variables {
-            let count = if (arc.min, arc.max) == (1, 1) {
-                String::new()
-            } else if arc.min == arc.max {
-                arc.min.to_string()
-            } else {
-                format!("{}..{}", arc.min, arc.max)
-            };
-            if arc.created {
-                expected.push((
-                    format!("n{}", arc.ty),
-                    format!("a{i}"),
-                    count.clone(),
-                    "".into(),
-                    colors[arc.ty].clone(),
-                ));
-            }
-            let label = [if arc.inputs.len() > 1 { "one of" } else { "" }, &count]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let alone = |s: &&usize| ir.types[arc.ty].states[**s].place.is_none();
-            for s in arc.inputs.iter().filter(alone) {
-                expected.push((
-                    format!("p{}_{}", arc.ty, s),
-                    format!("a{i}"),
-                    label.clone(),
-                    "".to_owned(),
-                    colors[arc.ty].clone(),
-                ));
-                if arc.preserves() {
+        let (variants, _) = variants(action);
+        for (vi, choice) in variants.iter().enumerate() {
+            let node = action_node(i, vi, variants.len());
+            for (ri, arc) in action.arc_variables.iter().enumerate() {
+                let count = if (arc.min, arc.max) == (1, 1) {
+                    String::new()
+                } else if arc.min == arc.max {
+                    arc.min.to_string()
+                } else {
+                    format!("{}..{}", arc.min, arc.max)
+                };
+                let count = if arc.inputs.len() > 1 && arc.max > 1 {
+                    format!("{count} total across input states")
+                } else {
+                    count
+                };
+                if arc.created {
                     expected.push((
-                        format!("a{i}"),
+                        format!("n{}", arc.ty),
+                        node.clone(),
+                        count.clone(),
+                        "".into(),
+                        colors[arc.ty].clone(),
+                    ));
+                }
+                let input_states = match choice[ri] {
+                    Some(Some(s)) => vec![s],
+                    Some(None) => vec![],
+                    None => arc.inputs.clone(),
+                };
+                let alone = |s: &usize| ir.types[arc.ty].states[*s].place.is_none();
+                for s in input_states.iter().filter(|s| alone(s)) {
+                    expected.push((
                         format!("p{}_{}", arc.ty, s),
-                        label.clone(),
+                        node.clone(),
+                        count.clone(),
+                        "".to_owned(),
+                        colors[arc.ty].clone(),
+                    ));
+                    if arc.preserves() {
+                        expected.push((
+                            node.clone(),
+                            format!("p{}_{}", arc.ty, s),
+                            count.clone(),
+                            "".to_owned(),
+                            colors[arc.ty].clone(),
+                        ));
+                    }
+                }
+                if let Some(s) = arc
+                    .output
+                    .filter(|s| ir.types[arc.ty].states[*s].place.is_none())
+                {
+                    expected.push((
+                        node.clone(),
+                        format!("p{}_{}", arc.ty, s),
+                        count.clone(),
                         "".to_owned(),
                         colors[arc.ty].clone(),
                     ));
                 }
             }
-            if let Some(s) = arc.output.as_ref().filter(alone) {
-                expected.push((
-                    format!("a{i}"),
-                    format!("p{}_{}", arc.ty, s),
-                    count.clone(),
-                    "".to_owned(),
-                    colors[arc.ty].clone(),
-                ));
-            }
         }
     }
     // One arrow for each shared place that a step takes from or puts into, however many objects are in it.
     for (i, action) in ir.actions.iter().enumerate() {
-        let mut arrows = BTreeSet::new();
-        for arc in &action.arc_variables {
-            let place = |s: &usize| ir.types[arc.ty].states[*s].place;
-            for p in arc.inputs.iter().filter_map(place) {
-                arrows.insert((format!("v{p}"), format!("a{i}")));
-                if arc.preserves() {
-                    arrows.insert((format!("a{i}"), format!("v{p}")));
+        let (variants, _) = variants(action);
+        for (vi, choice) in variants.iter().enumerate() {
+            let node = action_node(i, vi, variants.len());
+            let mut arrows = BTreeSet::new();
+            for (ri, arc) in action.arc_variables.iter().enumerate() {
+                let place = |s: &usize| ir.types[arc.ty].states[*s].place;
+                let input_states = match choice[ri] {
+                    Some(Some(s)) => vec![s],
+                    Some(None) => vec![],
+                    None => arc.inputs.clone(),
+                };
+                for p in input_states.iter().filter_map(place) {
+                    arrows.insert((format!("v{p}"), node.clone()));
+                    if arc.preserves() {
+                        arrows.insert((node.clone(), format!("v{p}")));
+                    }
+                }
+                for p in arc.output.iter().filter_map(place) {
+                    arrows.insert((node.clone(), format!("v{p}")));
                 }
             }
-            for p in arc.output.iter().filter_map(place) {
-                arrows.insert((format!("a{i}"), format!("v{p}")));
-            }
+            let plain = |(from, to)| (from, to, String::new(), String::new(), String::new());
+            expected.extend(arrows.into_iter().map(plain));
         }
-        let plain = |(from, to)| (from, to, String::new(), String::new(), String::new());
-        expected.extend(arrows.into_iter().map(plain));
     }
     for (i, c) in ir.channels.iter().enumerate() {
         for (a, action) in ir.actions.iter().enumerate() {
             if action.emits.iter().any(|e| e.message == c.message) {
+                let (variants, _) = variants(action);
+                for vi in 0..variants.len() {
+                    expected.push((
+                        action_node(a, vi, variants.len()),
+                        format!("m{i}"),
+                        "".into(),
+                        "dashed".into(),
+                        "".into(),
+                    ));
+                }
+            }
+        }
+        for r in &c.receivers {
+            let (variants, _) = variants(&ir.actions[r.to]);
+            for vi in 0..variants.len() {
                 expected.push((
-                    format!("a{a}"),
                     format!("m{i}"),
-                    "".into(),
+                    action_node(r.to, vi, variants.len()),
+                    if r.late { "after the deadline" } else { "" }.into(),
                     "dashed".into(),
                     "".into(),
                 ));
             }
-        }
-        for r in &c.receivers {
-            expected.push((
-                format!("m{i}"),
-                format!("a{}", r.to),
-                if r.late { "after the deadline" } else { "" }.into(),
-                "dashed".into(),
-                "".into(),
-            ));
         }
     }
     let mut actual: Vec<_> = edges
@@ -302,8 +380,12 @@ fn check(ir: &Ir) {
             .iter()
             .any(|c| c.receivers.iter().any(|r| r.to == i));
         if !action.arc_variables.is_empty() || receives {
+            let (variants, _) = variants(action);
             assert!(
-                actual.iter().any(|(_, to, _, _, _)| to == &format!("a{i}")),
+                (0..variants.len()).any(|vi| {
+                    let node = action_node(i, vi, variants.len());
+                    actual.iter().any(|(_, to, _, _, _)| to == &node)
+                }),
                 "{} has no incoming arrow",
                 action.name
             );
@@ -356,6 +438,10 @@ fn the_drawing_is_the_model() {
     let mut checked = BTreeSet::new();
     for path in files {
         let relative = path.strip_prefix(root).unwrap().to_str().unwrap();
+        if relative == "conform-proto/tests/guards/references.proto" {
+            println!("{relative}: deliberate nonterminal guard fixture, not a draw model");
+            continue;
+        }
         if [
             "conform-proto/tests/fixtures/t.proto",
             "conform-proto/tests/fixtures/proto/buf/validate/validate.proto",
@@ -494,6 +580,14 @@ fn the_drawing_is_the_model() {
         .arc_variables
         .extend([duplicate, exact, optional]);
     check(&ir);
+    let dot = to_dot(&ir);
+    assert!(!dot.contains("one of"), "{dot}");
+    assert!(
+        dot.contains("a0_v0") && dot.contains("a0_v1") && dot.contains("a0_v2"),
+        "{dot}"
+    );
+    assert!(dot.contains("0..3 total across input states"), "{dot}");
+    assert!(dot.contains("may mix input states"), "{dot}");
 }
 
 #[test]

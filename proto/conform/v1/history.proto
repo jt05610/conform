@@ -1,4 +1,4 @@
-// What `conform serve` recorded: the state of an object, and the steps of all of them.
+// What `conform serve` recorded: the state of an object, and the transitions of all of them.
 syntax = "proto3";
 
 package conform.v1;
@@ -9,7 +9,7 @@ import "google/protobuf/timestamp.proto";
 service History {
   // An object as it is now. NOT_FOUND: there is none.
   rpc Get(GetRequest) returns (GetResponse);
-  // The recorded steps, the oldest first.
+  // The recorded firings, the oldest first.
   rpc Events(EventsRequest) returns (EventsResponse);
 }
 
@@ -60,16 +60,16 @@ message EventsResponse {
   repeated Event events = 1;
 }
 
-// One step.
+// One transition.
 message Event {
   // The `conform-event-id` of the call, or the id that Conform gave it.
   string id = 1;
-  // The step's name, such as `Start`. `conform.migration` is a change to another model.
+  // The transition's name, such as `Start`. `conform.migration` is a change to another model.
   string step = 2;
   google.protobuf.Timestamp time = 3;
   // Empty for `conform.migration`, which can be about every object there is.
   repeated EventObject objects = 4;
-  // What the step was asked with. An integer beyond 2^53 is text, since a Struct cannot hold it.
+  // What the transition was asked with. An integer beyond 2^53 is text, since a Struct cannot hold it.
   google.protobuf.Struct request = 5;
 }
 

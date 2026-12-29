@@ -56,7 +56,7 @@ def picture(depth, arrows, path):
 
 if __name__ == '__main__':
     places, steps = read(sys.argv[1])
-    print(f'net: {len(places)} places, {len(steps)} steps')
+    print(f'net: {len(places)} places, {len(steps)} transitions')
     for ids in (1, 2, 3):
         depth, arrows = state_machine(places, steps, ids)
         print(f'state machine for {ids} of each type: {len(depth):,} states, {len(arrows):,} arrows')

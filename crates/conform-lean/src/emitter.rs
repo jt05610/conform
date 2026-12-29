@@ -889,7 +889,7 @@ fn migration_proof(
         if let Some((fi, _)) = o {
             let short = &tnames.ty_short[ti];
             w.line(&format!(
-                "    have hm : ∀ a, (mapState_{short} a).hasEscape = true := by intro a; cases a <;> first | decide | fail \"no step of the new model leads out of a state that a {} can have after the change\"",
+                "    have hm : ∀ a, (mapState_{short} a).hasEscape = true := by intro a; cases a <;> first | decide | fail \"no transition of the new model leads out of a state that a {} can have after the change\"",
                 to_ir.types[ti].name
             ));
             w.line("    simp only [migrateState] at h");
@@ -911,7 +911,7 @@ fn migration_proof(
         lean_name: "thm_migration_o3".to_owned(),
         kind: LeanTheoremKind::MigrationO3,
         subject: "migration".to_owned(),
-        description: "no object is left in a state that no step leads out of".to_owned(),
+        description: "no object is left in a state that no transition leads out of".to_owned(),
         dependencies: Vec::new(),
     });
 
@@ -1038,10 +1038,15 @@ fn model_has_time(ir: &Ir) -> bool {
     ir.types
         .iter()
         .any(|t| !t.times.is_empty() || t.states.iter().any(|s| s.leave_by.is_some()))
-        || ir
-            .actions
-            .iter()
-            .any(|a| !a.time_params.is_empty() || !a.time_updates.is_empty())
+        || ir.actions.iter().any(|a| {
+            !a.time_params.is_empty()
+                || !a.time_updates.is_empty()
+                || a.guards.iter().any(|g| {
+                    [&g.left, &g.right]
+                        .into_iter()
+                        .any(|e| e.terms.iter().any(|t| t.operand == Operand::EventTime))
+                })
+        })
 }
 
 #[derive(Default)]
@@ -1560,6 +1565,11 @@ fn compare_lean_nums(a: LeanNum, op: CmpOp, b: LeanNum) -> Result<String, String
         return Ok(format!("{} {} {}", a.text, lean_cmp_op(op), b.text));
     }
     if a.reference.is_some() || b.reference.is_some() {
+        if a.reference != b.reference {
+            return Err(
+                "references are compared only with references to the same object type".to_owned(),
+            );
+        }
         return Ok(format!("{} {} {}", a.text, lean_cmp_op(op), b.text));
     }
     let s = a.scale.max(b.scale);
@@ -1933,8 +1943,15 @@ fn emit_one_action(
                     .iter()
                     .any(|&si| ir.types[r.ty].states[si].on_leave_by.contains(&ai))
             }));
-    if action_uses_time {
+    let action_reads_event_time = action.guards.iter().any(|g| {
+        [&g.left, &g.right]
+            .into_iter()
+            .any(|e| e.terms.iter().any(|t| t.operand == Operand::EventTime))
+    });
+    if action_uses_time || action_reads_event_time {
         push_field("(event_time : Int)".to_owned());
+    }
+    if action_uses_time {
         push_field("(h_clock_mono : st.clock ≤ event_time)".to_owned());
     }
 
@@ -1998,6 +2015,12 @@ fn emit_one_action(
                 .map(|&si| format!("st.{sf} x = some .{}", names.states[r.ty][si]))
                 .collect();
             push_field(format!("(h_in_{b} : ∀ x ∈ {b}, {})", disj.join(" ∨ ")));
+            if r.whole_place {
+                push_field(format!(
+                    "(h_all_{b} : ∀ x, ({}) → x ∈ {b})",
+                    disj.join(" ∨ ")
+                ));
+            }
         }
     }
 

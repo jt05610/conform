@@ -60,6 +60,14 @@ fn app_with_deadline() -> Option<(Engine, postgres::Client)> {
     )))
 }
 
+fn app_with_fan_out() -> Option<(Engine, postgres::Client)> {
+    let to = "to: [\"stock.v1.Stock.TakeSmall\", \"stock.v1.Stock.TakeBulk\"]";
+    assert!(SHOP_ROOT.contains(to));
+    open(shop_files(
+        &SHOP_ROOT.replace(to, &format!("{to}\n  fan_out: true")),
+    ))
+}
+
 fn take_all(e: &mut Engine, now: Option<&str>) -> usize {
     std::iter::from_fn(|| {
         let out = e.receive(now).unwrap();
@@ -226,6 +234,20 @@ fn a_second_receiver_takes_the_message_when_the_first_refuses() {
     e.receive(None).unwrap().fired.unwrap();
     assert_eq!(consumer(&mut c, source), ["TakeBulk"]);
     assert_eq!(count(&mut c, "event"), 2);
+}
+
+#[test]
+fn fan_out_gives_each_receiver_a_copy_that_fires_independently() {
+    let Some((mut e, mut c)) = app_with_fan_out() else {
+        return;
+    };
+    let source = sell(&mut e, 50);
+    assert_eq!(count(&mut c, "incoming"), 3);
+    assert_eq!(take_all(&mut e, None), 3);
+    let mut takers = consumer(&mut c, source);
+    takers.sort();
+    assert_eq!(takers, ["Record", "TakeBulk", "TakeSmall"]);
+    assert_eq!(count(&mut c, "incoming"), 0);
 }
 
 #[test]
@@ -1088,7 +1110,7 @@ fn replay_is_clean_while_other_connections_send_and_receive() {
         let found = found.unwrap();
         assert!(
             during >= 20,
-            "only {during} steps were written during the replays"
+            "only {during} transitions were written during the replays"
         );
         found
     });

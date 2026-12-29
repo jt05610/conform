@@ -102,6 +102,11 @@ pub enum Until {
     Due(usize),
     Before(usize, i64),
     After(usize, i64),
+    /// Delay to a guard boundary in model milliseconds. Fire at equality or just after it.
+    Guard {
+        delay: i64,
+        at_equality: bool,
+    },
 }
 
 pub struct Firing<'a> {
@@ -590,7 +595,9 @@ impl<'a> World<'a> {
             let of_type = |id: &&String| st.objects.get(*id).is_some_and(|o| o.object_type == *ty);
             let held: BTreeSet<&String> = from.flatten().filter(of_type).collect();
             let one = |id: &String| [id.clone()].into_iter().collect::<ObjectSet>();
-            let sets = if let Some(id) = carried {
+            let sets = if arc.whole_place {
+                vec![held.into_iter().cloned().collect()]
+            } else if let Some(id) = carried {
                 let id = id.map(|name| object_id(ty, name));
                 let fits = id.filter(|id| st.objects.contains_key(id) != arc.created);
                 fits.iter().map(one).collect()
@@ -838,6 +845,72 @@ impl<'a> World<'a> {
         all
     }
 
+    /// A timestamp is one timestamp plus or minus durations. When just one side
+    /// reads the firing time, evaluating it at the epoch gives its offset.
+    /// Wait until immediately before equality and at equality to try both
+    /// the boundary and the following millisecond on the next firing.
+    fn guard_times(&self, node: &Node) -> BTreeMap<i64, Until> {
+        let mut points = BTreeMap::new();
+        let reads_clock = |e: &Expr| e.terms.iter().any(|t| t.operand == Operand::EventTime);
+        for (ai, action) in self.ir.actions.iter().enumerate() {
+            let bounds: Vec<_> = action
+                .guards
+                .iter()
+                .filter_map(|g| match (reads_clock(&g.left), reads_clock(&g.right)) {
+                    (true, false) => Some((&g.left, &g.right)),
+                    (false, true) => Some((&g.right, &g.left)),
+                    _ => None,
+                })
+                .collect();
+            if bounds.is_empty() {
+                continue;
+            }
+            let Ok(attempts) = self.attempts(ai, node, &For::Caller) else {
+                continue;
+            };
+            for (bindings, data) in attempts.take(self.limits.attempts).flatten() {
+                let eval = |expr| {
+                    self.checker
+                        .eval_at(
+                            &node.state,
+                            &action.name,
+                            &bindings,
+                            &data,
+                            Some("1970-01-01T00:00:00Z"),
+                            expr,
+                        )
+                        .ok()
+                };
+                for &(offset, end) in &bounds {
+                    let (Some(end), Some(offset)) = (eval(end), eval(offset)) else {
+                        continue;
+                    };
+                    let Some(at) = end.checked_sub(offset).and_then(|n| i64::try_from(n).ok())
+                    else {
+                        continue;
+                    };
+                    if at > node.now && at < i64::MAX {
+                        let delay = (at - node.now) / self.clock.times;
+                        if at - 1 > node.now {
+                            points.insert(
+                                at - 1,
+                                Until::Guard {
+                                    delay,
+                                    at_equality: true,
+                                },
+                            );
+                        }
+                        points.entry(at).or_insert(Until::Guard {
+                            delay,
+                            at_equality: false,
+                        });
+                    }
+                }
+            }
+        }
+        points
+    }
+
     fn close(&self, node: &Node, dues: &[(i64, Result<String, usize>)]) -> Option<usize> {
         let next = dues.iter().position(|d| d.0 > node.now)?;
         self.clock.close(node.now, dues[next].0).then_some(next)
@@ -852,6 +925,11 @@ impl<'a> World<'a> {
         let (clock, dues) = (&self.clock, self.dues(node));
         let mut out = BTreeMap::new();
         if let Some(next) = self.close(node, &dues) {
+            for (point, boundary) in self.guard_times(node) {
+                if point < dues[next].0 {
+                    out.insert(point, boundary);
+                }
+            }
             out.insert(dues[next].0, Until::Due(next));
             return out;
         }
@@ -859,6 +937,12 @@ impl<'a> World<'a> {
             return out;
         }
         let ahead = dues.iter().enumerate().filter(|(_, d)| d.0 > node.now);
+        let next_due = ahead.clone().map(|(_, d)| d.0).next();
+        for (point, boundary) in self.guard_times(node) {
+            if next_due.is_none_or(|due| point < due) {
+                out.entry(point).or_insert(boundary);
+            }
+        }
         for (i, (due, _)) in ahead.clone() {
             for ms in &clock.ahead {
                 let [before, after] = clock.around(due - ms);
@@ -1110,7 +1194,20 @@ impl Graph<'_> {
         };
         let held = self.held(&state);
         let objects = held.iter().map(|(id, s, _)| (id, *s));
-        (world.clock).settle(&mut now, &mut state, objects, &mut messages);
+        // Canonicalization preserves order but can stretch a single tick into two.
+        // Normalize the prospective firing time itself when equality matters.
+        let tick = i64::from(matches!(
+            until,
+            Some(Until::Guard {
+                at_equality: true,
+                ..
+            })
+        ));
+        now += tick;
+        world
+            .clock
+            .settle(&mut now, &mut state, objects, &mut messages);
+        now -= tick;
         let mut node = Node {
             held,
             state,

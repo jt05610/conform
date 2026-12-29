@@ -54,6 +54,9 @@ func TestAccepted(t *testing.T) {
 		{"jobs.Jobs.Assign", "conform.action.guard", 1},
 		{"jobs.Jobs.Assign", "conform.action.guard", 2},
 		{"jobs.Jobs.Assign", "conform.action.guard", 3},
+		{"jobs.Jobs.Assign", "conform.action.guard", 4},
+		{"jobs.Jobs.Assign", "conform.action.guard", 5},
+		{"jobs.Jobs.Assign", "conform.action.guard", 6},
 		{"jobs.Jobs.Assign", "conform.action.set", 0},
 		{"jobs.Jobs.Assign", "conform.action.set", 1},
 		{"jobs.Jobs.Assign", "conform.action.set", 2},
@@ -89,6 +92,9 @@ func TestAccepted(t *testing.T) {
 	}
 	if g := string(got[Site{"jobs.Jobs.Assign", "conform.action.guard", 1}].CheckedExpr); !strings.Contains(g, `"name":"jobs.Job.State.QUEUED","value":{"int64Value":"1"}`) {
 		t.Errorf("state guard: %s", g)
+	}
+	if g := string(got[Site{"jobs.Jobs.Assign", "conform.action.guard", 4}].CheckedExpr); !strings.Contains(g, `"add_timestamp_duration"`) || !strings.Contains(g, `"greater_timestamp"`) {
+		t.Errorf("time guard: %s", g)
 	}
 }
 
@@ -127,6 +133,7 @@ func TestRejected(t *testing.T) {
 		{guard(9), 2, 12, "`%` is not supported"},
 		{guard(10), 1, 26, "`state` is compared with a state of bad.Job.State"},
 		{guard(11), 1, 5, "`==` and `!=` compare integers"},
+		{guard(12), 1, 14, "references in a guard must name the same kind of object"},
 		{set(0), 1, 10, "expression has type bool, want int"},
 		{set(1), 1, 4, "expression has type int, want google.protobuf.Timestamp"},
 		{set(2), 1, 9, "duration \"1d\" is not a whole number of milliseconds"},
